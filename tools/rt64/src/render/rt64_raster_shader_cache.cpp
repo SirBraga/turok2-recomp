@@ -6,6 +6,10 @@
 
 #include "common/rt64_thread.h"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
 #define ENABLE_OPTIMIZED_SHADER_GENERATION
 
 namespace RT64 {
@@ -60,7 +64,13 @@ namespace RT64 {
                 assert((shaderCache->shaderUber != nullptr) && "Ubershader should've been created by the time a new shader is submitted to the cache.");
                 const RenderPipelineLayout *uberPipelineLayout = shaderCache->shaderUber->pipelineLayout.get();
                 const RenderMultisampling multisampling = shaderCache->multisampling;
+                static const bool hitchLog = std::getenv("TUROK2_HITCH_LOG") != nullptr;
+                const auto compileStart = std::chrono::steady_clock::now();
                 std::unique_ptr<RasterShader> newShader = std::make_unique<RasterShader>(shaderCache->device, shaderDesc, uberPipelineLayout, shaderCache->shaderFormat, multisampling, shaderCache->shaderCompiler.get(), &shaderCache->optimizerCacheSPIRV);
+                if (hitchLog) {
+                    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compileStart).count();
+                    std::fprintf(stderr, "[rt64:shader] compiled %016llX in %.1fms\n", static_cast<unsigned long long>(shaderDesc.hash()), ms);
+                }
 
                 {
                     const std::unique_lock<std::mutex> lock(shaderCache->GPUShadersMutex);

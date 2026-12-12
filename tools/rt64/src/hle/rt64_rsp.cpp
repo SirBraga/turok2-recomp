@@ -19,6 +19,20 @@
 #include "rt64_interpreter.h"
 #include "rt64_state.h"
 
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per vertex/message/DMA cost milliseconds per frame.
+static bool env_cached_turok2_tri_screen() {
+    static const bool enabled = std::getenv("TUROK2_TRI_SCREEN") != nullptr;
+    return enabled;
+}
+
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per vertex/message/DMA cost milliseconds per frame.
+static bool env_cached_turok2_acclaim_trace() {
+    static const bool enabled = std::getenv("TUROK2_ACCLAIM_TRACE") != nullptr;
+    return enabled;
+}
+
 //#define LOG_SPECIAL_MATRIX_OPERATIONS
 
 namespace RT64 {
@@ -1026,7 +1040,7 @@ namespace RT64 {
         };
         auto report = [](int slot, const AcclaimLight &light) {
             static uint64_t reports = 0;
-            if (std::getenv("TUROK2_ACCLAIM_TRACE") == nullptr) {
+            if (!env_cached_turok2_acclaim_trace()) {
                 return;
             }
             if (light.ca < 0.0f || reports >= 128) {
@@ -1095,7 +1109,7 @@ namespace RT64 {
         if (g > 1.0f) g = 1.0f;
         if (b > 1.0f) b = 1.0f;
         static uint64_t vertexReports = 0;
-        if (std::getenv("TUROK2_ACCLAIM_TRACE") != nullptr &&
+        if (env_cached_turok2_acclaim_trace() &&
             acclaimLights[2].ca >= 0.0f && (vertexReports++ < 32)) {
             std::fprintf(stderr,
                 "[acclaim:vtx] pos=(%.1f,%.1f,%.1f) l2=(%.0f,%.0f,%.0f) ca=%.0f hits=%d\n",
@@ -1345,7 +1359,7 @@ namespace RT64 {
                 }
             }
 
-            if (std::getenv("TUROK2_TRI_SCREEN") != nullptr) {
+            if (env_cached_turok2_tri_screen()) {
                 static uint64_t seen = 0;
                 static uint64_t empty_n = 0;
                 seen++;

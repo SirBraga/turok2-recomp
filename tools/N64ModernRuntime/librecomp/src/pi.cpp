@@ -12,6 +12,13 @@
 #include <ultramodern/ultra64.h>
 #include <ultramodern/ultramodern.hpp>
 
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per vertex/message/DMA cost milliseconds per frame.
+static bool env_cached_turok2_log_pi() {
+    static const bool enabled = std::getenv("TUROK2_LOG_PI") != nullptr;
+    return enabled;
+}
+
 static std::vector<uint8_t> rom;
 
 bool recomp::is_rom_loaded() {
@@ -444,7 +451,7 @@ extern "C" void osPiRawStartDma_recomp(RDRAM_ARG recomp_context * ctx) {
         // cabecalho da ROM onde deveria estar sua tabela de offsets, entao
         // registra cada leitura para achar a que usa offset de ROM zero.
         const uint32_t rom_offset = physical_addr - recomp::rom_base;
-        if (getenv("TUROK2_LOG_PI") != nullptr) {
+        if (env_cached_turok2_log_pi()) {
             fprintf(stderr, "[pi:read] rom=0x%08X -> ram=0x%08X size=0x%X%s\n",
                 rom_offset, (uint32_t)dram_addr, size,
                 rom_offset < 0x1000 ? "   <<< inicio da ROM" : "");
@@ -458,7 +465,7 @@ extern "C" void osPiRawStartDma_recomp(RDRAM_ARG recomp_context * ctx) {
         const bool suspeito = (rom_offset < 0x1000 && size != 0)
             || size == 0
             || rom_offset >= 0x02000000;
-        if (getenv("TUROK2_LOG_PI") != nullptr && suspeito) {
+        if (env_cached_turok2_log_pi() && suspeito) {
             const uint32_t request = (uint32_t)ctx->r2;
             fprintf(stderr, "[pi:req] pedido=0x%08X conteudo=", request);
             for (int i = 0; i < 32; i++) {

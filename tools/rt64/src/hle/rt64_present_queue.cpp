@@ -5,14 +5,23 @@
 #include "rt64_present_queue.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 
+#include "common/rt64_stage_timer.h"
 #include "common/rt64_thread.h"
 #include "rhi/rt64_render_hooks.h"
 
 #include "rt64_workload_queue.h"
 #include "hle/rt64_turok2_adon_cover.h"
+
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per vertex/message/DMA cost milliseconds per frame.
+static bool env_cached_turok2_present_aux() {
+    static const bool enabled = std::getenv("TUROK2_PRESENT_AUX") != nullptr;
+    return enabled;
+}
 
 namespace RT64 {
     static bool viRowCorrectedAddress(const VI &vi, uint32_t &correctedAddress) {
@@ -131,6 +140,29 @@ namespace RT64 {
         presentThread = new std::thread(&PresentQueue::threadLoop, this);
     }
 
+    static void logPresentHitch() {
+        // Pairs with the game-side [hitch] update gap: a present gap with no
+        // matching update gap is a render-side stall (GPU, ubershader, swap).
+        static const bool enabled = std::getenv("TUROK2_HITCH_LOG") != nullptr;
+        if (!enabled) {
+            return;
+        }
+        using Clock = std::chrono::steady_clock;
+        static Clock::time_point last{};
+        static bool armed = false;
+        static uint64_t reports = 0;
+        const Clock::time_point now = Clock::now();
+        if (armed && (reports < 2000)) {
+            const double gapMs = std::chrono::duration<double, std::milli>(now - last).count();
+            if (gapMs > 12.0) {
+                reports++;
+                std::fprintf(stderr, "[hitch:present] gap=%.1fms\n", gapMs);
+            }
+        }
+        last = now;
+        armed = true;
+    }
+
     void PresentQueue::threadPresent(const Present &present, bool &swapChainValid) {
         FramebufferManager &fbManager = ext.sharedResources->framebufferManager;
         RenderTargetManager &targetManager = ext.sharedResources->renderTargetManager;
@@ -153,6 +185,7 @@ namespace RT64 {
             targetRate = ext.sharedResources->targetRate;
         }
 
+        StageTimer stages("present");
         RenderTarget *colorTarget = nullptr;
         int32_t framesToPresent = 1;
         bool lockedWorkloadMutex = false;
@@ -174,6 +207,7 @@ namespace RT64 {
             }
         }
 
+        stages.mark("fbOperations");
         // Present the VI specified by the event.
         // Attempt to find the matching framebuffer for the VI based on the origin address.
         // If that fails, we look at the shared storage.
@@ -212,7 +246,7 @@ namespace RT64 {
 
             // Diagnostic view of Turok 2's recurring auxiliary color target.
             // This never changes the default presentation path.
-            if (std::getenv("TUROK2_PRESENT_AUX") != nullptr) {
+            if (env_cached_turok2_present_aux()) {
                 Framebuffer *candidateFb = fbManager.find(0x00700000);
                 if (candidateFb != nullptr) {
                     presentFb = candidateFb;
@@ -527,6 +561,7 @@ namespace RT64 {
             }
         }
 
+        stages.mark("viSelectAndLock");
         // Create the framebuffers if necessary.
         if (swapChainFramebuffers.empty()) {
             uint32_t textureCount = ext.swapChain->getTextureCount();
@@ -573,6 +608,7 @@ namespace RT64 {
             if (presentFrame) {
                 swapChainValid = ext.swapChain->acquireTexture(acquiredSemaphore.get(), &swapChainIndex);
             }
+            stages.mark("acquireTexture");
 
             if (presentFrame && swapChainValid) {
                 // Draw the framebuffer with the VI renderer.
@@ -639,6 +675,7 @@ namespace RT64 {
                     ext.presentGraphicsWorker->wait();
                 }
             }
+            stages.mark("viDrawAndWait");
 
             if (lockedWorkloadMutex) {
                 ext.sharedResources->workloadMutex.unlock();
@@ -658,6 +695,7 @@ namespace RT64 {
             if (i == 0) {
                 notifyPresentId(present);
             }
+            stages.mark("notify");
 
             if (presentFrame && swapChainValid) {
                 // Wait until the approximate time the next present should be at the current intended rate.
@@ -665,16 +703,21 @@ namespace RT64 {
                     Timer::preciseSleepUntil(presentTimestamp + std::chrono::nanoseconds(1'000'000'000 / targetRate));
                 }
 
+                stages.mark("rateSleep");
                 if (presentWaitEnabled) {
                     ext.swapChain->wait();
                 }
+                stages.mark("swapChainWait");
 
                 RenderCommandSemaphore *waitSemaphore = drawSemaphores[swapChainIndex].get();
                 presentTimestamp = Timer::current();
                 swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
                 presentProfiler.logAndRestart();
+                logPresentHitch();
+                stages.mark("swapChainPresent");
             }
         }
+        stages.report(12.0);
     }
 
     void PresentQueue::skipInterpolation() {

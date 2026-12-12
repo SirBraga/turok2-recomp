@@ -12,6 +12,7 @@
 #include <thread>
 #include <unordered_set>
 
+#include "common/rt64_stage_timer.h"
 #include "common/rt64_thread.h"
 
 #include "rt64_present_queue.h"
@@ -84,6 +85,16 @@ namespace RT64 {
                 }
             }
         } while (waitForBarrier);
+
+        static const bool barrierLog = std::getenv("TUROK2_HITCH_LOG") != nullptr;
+        if (barrierLog) {
+            static uint64_t barrierReports = 0;
+            const double stallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stall_started).count();
+            if ((stallMs > 2.0) && (barrierReports < 3000)) {
+                barrierReports++;
+                std::fprintf(stderr, "[hitch:barrier] stall=%.1fms workloads=%zu\n", stallMs, workloads.size());
+            }
+        }
 
         // Modify the cursor and notify anything waiting on the queue.
         {
@@ -345,7 +356,13 @@ namespace RT64 {
         uint32_t overrideTargetModifier, bool uploadVelocity, bool uploadExtras, bool interpolateTiles, bool interpolateLookAts)
     {
 #   if ENABLE_HIGH_RESOLUTION_RENDERER
+        static const bool hitchLog = std::getenv("TUROK2_HITCH_LOG") != nullptr;
+        using HitchClock = std::chrono::steady_clock;
+        const HitchClock::time_point lockStart = HitchClock::now();
         std::scoped_lock<std::mutex> managerLock(ext.sharedResources->workloadMutex);
+        const HitchClock::time_point frameStart = HitchClock::now();
+        double gpuMs = 0.0;
+        double submitWaitMs = 0.0;
         FramebufferManager &fbManager = ext.sharedResources->framebufferManager;
         RenderTargetManager &targetManager = ext.sharedResources->renderTargetManager;
         const bool usingMSAA = (targetManager.multisampling.sampleCount > 1);
@@ -889,15 +906,19 @@ namespace RT64 {
 
             ext.workloadGraphicsWorker->commandList->writeTimestamp(queryPool.get(), 1);
             ext.workloadGraphicsWorker->commandList->end();
+            const HitchClock::time_point submitStart = HitchClock::now();
             framebufferRenderer->waitForUploaders();
             ext.workloadGraphicsWorker->execute();
             ext.workloadGraphicsWorker->wait();
             workerMutex.unlock();
+            submitWaitMs += std::chrono::duration<double, std::milli>(HitchClock::now() - submitStart).count();
 
             // Update the GPU profiler with the results from the timestamps of the frame.
             queryPool->queryResults();
             const uint64_t *frameTimestamps = queryPool->getResults();
-            rendererGPUProfiler.log(double(frameTimestamps[1] - frameTimestamps[0]) / 1000000.0);
+            const double workloadGpuMs = double(frameTimestamps[1] - frameTimestamps[0]) / 1000000.0;
+            gpuMs += workloadGpuMs;
+            rendererGPUProfiler.log(workloadGpuMs);
 
             // Indicate to the texture cache it's safe to delete the textures if no locks are active.
             ext.textureCache->decrementLock();
@@ -911,6 +932,59 @@ namespace RT64 {
         rendererCPUProfiler.end();
         rendererCPUProfiler.log();
         rendererCPUProfiler.reset();
+
+        if (hitchLog) {
+            static uint64_t reports = 0;
+            const HitchClock::time_point frameEnd = HitchClock::now();
+            const double totalMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
+            const double lockMs = std::chrono::duration<double, std::milli>(frameStart - lockStart).count();
+            static HitchClock::time_point avgStart = frameEnd;
+            static uint64_t avgFrames = 0;
+            static double avgTotal = 0.0, avgGpu = 0.0, avgSubmit = 0.0, maxTotal = 0.0;
+            avgFrames++;
+            avgTotal += totalMs;
+            avgGpu += gpuMs;
+            avgSubmit += submitWaitMs;
+            maxTotal = std::max(maxTotal, totalMs);
+            const double avgWindow = std::chrono::duration<double>(frameEnd - avgStart).count();
+            if (avgWindow >= 1.0) {
+                std::fprintf(stderr,
+                    "[render:avg] frames/s=%.0f total=%.1fms gpu=%.1fms submit+wait=%.1fms cpu-record=%.1fms max=%.1fms\n",
+                    avgFrames / avgWindow, avgTotal / avgFrames, avgGpu / avgFrames, avgSubmit / avgFrames,
+                    (avgTotal - avgSubmit) / avgFrames, maxTotal);
+                avgStart = frameEnd;
+                avgFrames = 0;
+                avgTotal = avgGpu = avgSubmit = maxTotal = 0.0;
+            }
+            if ((totalMs > 12.0) && (reports < 2000)) {
+                reports++;
+                uint64_t calls = 0;
+                uint64_t tris = 0;
+                uint64_t pairs = 0;
+                uint64_t projections = 0;
+                for (uint32_t w = 0; w < curFrame.workloads.size(); w++) {
+                    const Workload &workload = workloads[curFrame.workloads[w]];
+                    pairs += workload.fbPairCount;
+                    for (uint32_t f = 0; f < workload.fbPairCount; f++) {
+                        const FramebufferPair &fbPair = workload.fbPairs[f];
+                        projections += fbPair.projectionCount;
+                        for (uint32_t p = 0; p < fbPair.projectionCount; p++) {
+                            const Projection &proj = fbPair.projections[p];
+                            calls += proj.gameCallCount;
+                            for (uint32_t d = 0; d < proj.gameCallCount; d++) {
+                                tris += proj.gameCalls[d].callDesc.triangleCount;
+                            }
+                        }
+                    }
+                }
+                std::fprintf(stderr,
+                    "[hitch:render] total=%.1fms gpu=%.1fms submit+wait=%.1fms cpu-record=%.1fms lock-wait=%.1fms "
+                    "workloads=%zu pairs=%llu projs=%llu calls=%llu tris=%llu\n",
+                    totalMs, gpuMs, submitWaitMs, totalMs - submitWaitMs, lockMs, curFrame.workloads.size(),
+                    static_cast<unsigned long long>(pairs), static_cast<unsigned long long>(projections),
+                    static_cast<unsigned long long>(calls), static_cast<unsigned long long>(tris));
+            }
+        }
 #   endif
     }
 
@@ -951,9 +1025,12 @@ namespace RT64 {
             }
 
             if (processCursor >= 0) {
+                StageTimer stages("render-loop");
                 std::unique_lock<std::mutex> threadLock(threadMutex);
                 Workload &workload = workloads[processCursor];
+                stages.mark("threadLock");
                 ext.presentQueue->waitForPresentId(workload.presentId);
+                stages.mark("waitPresentId");
 
                 if (!threadsRunning) {
                     continue;
@@ -962,6 +1039,7 @@ namespace RT64 {
                 ElapsedTimer workloadTimer;
                 workloadProfiler.start();
                 threadConfigurationUpdate(workload.viFbSize, workloadConfig);
+                stages.mark("configUpdate");
 
                 // FIXME: This is a very hacky way to find out if we need to advance the frame if the workload was paused for the first time.
                 if (!workload.paused || (!gameFrames[curFrameIndex].workloads.empty() && (gameFrames[curFrameIndex].workloads[0] != (uint32_t)processCursor))) {
@@ -1262,6 +1340,7 @@ namespace RT64 {
                 float prevFrameWeight = 0.0f;
                 float curFrameWeight = 1.0f;
                 float deltaTimeMs = 1.0f / 30.0f;
+                stages.mark("pairSelect");
                 const bool requiresFrameMatching = (workloadConfig.targetRate > 0) || workloadConfig.raytracingEnabled;
                 bool generateInterpolatedFrames = false;
                 bool velocityUploaderUsed = false;
@@ -1362,6 +1441,7 @@ namespace RT64 {
                     }
                 }
                 
+                stages.mark("matchAndCounters");
                 uint32_t targetIndex = 0;
                 uint32_t framesRendered = 0;
                 for (uint32_t frame = 0; frame < displayFrames; frame++) {
@@ -1470,11 +1550,15 @@ namespace RT64 {
                     }
                 }
 
+                stages.mark("renderFrames");
                 threadConfigurationValidate();
+                stages.mark("configValidate");
 
                 if (!workload.paused) {
                     threadAdvanceBarrier();
                 }
+                stages.mark("advanceBarrier");
+                stages.report(12.0);
 
                 processCursor = -1;
                 workloadProfiler.end();

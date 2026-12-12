@@ -16,6 +16,13 @@
 #include "librecomp/game.hpp"
 #include "hle/rt64_turok2_adon_cover.h"
 
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per vertex/message/DMA cost milliseconds per frame.
+static bool env_cached_turok2_audio_diagnostics() {
+    static const bool enabled = std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr;
+    return enabled;
+}
+
 // Unique 60 Hz Update/Draw for gameplay and cinema. Authored cinema keys are
 // float seconds: CIN_Update_Time (func_00284568 / func_00283CD4) does
 // currentTime += gFrameIncrement * (1/15). With ticks=1 and
@@ -292,6 +299,31 @@ static void apply_native_increment(uint8_t* rdram) {
     }
 }
 
+static void log_update_hitch(int cinema) {
+    // One line per Update gap over 12 ms (a missed 120 Hz frame), so a
+    // stutter report can be matched to cinema vs gameplay and to the
+    // surrounding [scene:*] lines. Opt-in: TUROK2_HITCH_LOG=1.
+    static const bool enabled = env_flag_on("TUROK2_HITCH_LOG");
+    if (!enabled) {
+        return;
+    }
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point last{};
+    static bool armed = false;
+    static uint64_t reports = 0;
+    const auto now = Clock::now();
+    if (armed && (reports < 2000)) {
+        const double gap_ms = std::chrono::duration<double, std::milli>(now - last).count();
+        if (gap_ms > 12.0) {
+            reports++;
+            std::fprintf(stderr, "[hitch] update gap=%.1fms cinema=%d mode=%s\n",
+                gap_ms, cinema, engine_mode_name());
+        }
+    }
+    last = now;
+    armed = true;
+}
+
 extern "C" void turok2_patch_lock_increment(uint8_t* rdram, recomp_context* ctx) {
     // $v0 is still Cinema_PathPlaying. Replace cinema's noisy wall-clock
     // increment with the retrace-derived step. ticks=1 → 0.25 at NTSC 60, so
@@ -304,6 +336,8 @@ extern "C" void turok2_patch_lock_increment(uint8_t* rdram, recomp_context* ctx)
     const float refresh = load_f32(rdram, kRefreshRate);
     const int32_t ticks = std::clamp<int32_t>(MEM_W(kNextTicks, 0), 1, 12);
     const float increment = load_f32(rdram, kFrameIncrement);
+
+    log_update_hitch(cinema);
 
     if (diag_logs()) {
         using Clock = std::chrono::steady_clock;
@@ -451,6 +485,7 @@ extern "C" void turok2_patch_scale_swoosh_edge(uint8_t* rdram, recomp_context* c
         seen = g_update_gen;
         adds++;
     }
+
     if (diag_logs()) {
         using Clock = std::chrono::steady_clock;
         static auto interval_start = Clock::now();
@@ -2362,7 +2397,7 @@ extern "C" int turok2_skip_cache_advance(void) {
         noted = true;
         std::fprintf(stderr,
             "[turok2:defaults] acclaim=on (RT64, TUROK2_ACCLAIM_LIGHT=0 off) "
-            "cache-hold=off force-sec=off vis-pass=off view-bounds=off "
+            "cache-age-hold=on cache-hold=off force-sec=off vis-pass=off view-bounds=off "
             "world-gate=off vis-hold=off tri-hold=off\n");
     }
     if (disabled || preserve_authored_cadence()) {
@@ -2386,9 +2421,9 @@ extern "C" void turok2_hold_cache_age(uint8_t* rdram) {
     // func_00203330 is heap compaction, not age eviction: skipping the
     // whole Advance starved it and crashed F7. Hold only the age++ at
     // gCache+0xC0C so the LRU ages at the authored clock while
-    // compaction still runs every Update. Opt-in:
-    // TUROK2_CACHE_AGE_HOLD=1.
-    static const bool enabled = env_flag_on("TUROK2_CACHE_AGE_HOLD");
+    // compaction still runs every Update. Cleared the Adia pistol-gate
+    // void (eye-test 2026-12-12). Opt-out: TUROK2_NO_CACHE_AGE_HOLD=1.
+    static const bool enabled = !env_flag_on("TUROK2_NO_CACHE_AGE_HOLD");
     if (!enabled || preserve_authored_cadence()) {
         return;
     }
@@ -3038,7 +3073,7 @@ extern "C" void turok2_patch_rax_open(uint8_t* rdram, recomp_context* ctx) {
         word2 = static_cast<uint32_t>(MEM_W(header, 8));
     }
     static int reports = 0;
-    if ((std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr) &&
+    if ((env_cached_turok2_audio_diagnostics()) &&
         (reports < 20)) {
         std::fprintf(stderr,
             "[rax] open header=%08X rate=%d w0=%08X w1=%08X w2=%08X\n",
@@ -3050,7 +3085,7 @@ extern "C" void turok2_patch_rax_open(uint8_t* rdram, recomp_context* ctx) {
 extern "C" void turok2_patch_rax_decomp(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t remaining = static_cast<uint32_t>(MEM_W(0x80125C48, 0));
     static int reports = 0;
-    if ((std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr) &&
+    if ((env_cached_turok2_audio_diagnostics()) &&
         ((reports < 20) || ((reports % 120) == 0))) {
         std::fprintf(stderr, "[rax] decomp remaining=%u v0=%08X\n",
                      remaining, static_cast<uint32_t>(ctx->r2));
@@ -3071,7 +3106,7 @@ extern "C" void turok2_patch_rax_decomp_done(uint8_t* rdram, recomp_context* ctx
         }
     }
     static int reports = 0;
-    if ((std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr) &&
+    if ((env_cached_turok2_audio_diagnostics()) &&
         ((reports < 20) || ((reports % 120) == 0))) {
         std::fprintf(stderr, "[rax] pcm=%08X peak=%d remaining=%u\n",
                      pcm, static_cast<int>(peak),
@@ -3085,7 +3120,7 @@ extern "C" void turok2_patch_rax_player(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t state = static_cast<uint32_t>(ctx->r3);
     static int reports = 0;
     static uint32_t last_state = 0xFFFFFFFFu;
-    if ((std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr) &&
+    if ((env_cached_turok2_audio_diagnostics()) &&
         ((state != last_state) || (reports < 8) || ((reports % 240) == 0))) {
         std::fprintf(stderr, "[rax] player=%08X state=%u remaining=%u\n",
                      player, state, static_cast<uint32_t>(MEM_W(0x80125C48, 0)));
@@ -3115,7 +3150,7 @@ extern "C" void turok2_patch_page_useg(uint8_t* rdram, recomp_context* ctx) {
     }
     recomp::do_rom_read(rdram, dest, 0x10000000u + rom, copy);
 
-    if (std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr) {
+    if (env_cached_turok2_audio_diagnostics()) {
         std::fprintf(stderr, "[audio] page dest=%08X size=%08X rom=%08X\n",
                      dest, copy, rom);
     }

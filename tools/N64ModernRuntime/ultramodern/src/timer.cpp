@@ -9,6 +9,23 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include "Windows.h"
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+// Windows rounds Sleep and std::this_thread sleeps up to the system timer
+// tick (15.6 ms by default). The VI thread then paced 120 Hz at ~66 Hz and
+// RT64's 100 us present sleeps became 15.6 ms. Raise the process timer
+// resolution to 1 ms for the lifetime of the program.
+namespace {
+    struct WindowsTimerResolution {
+        WindowsTimerResolution() { timeBeginPeriod(1); }
+        ~WindowsTimerResolution() { timeEndPeriod(1); }
+    };
+    const WindowsTimerResolution windows_timer_resolution{};
+}
 #endif
 
 // Start time for the program
@@ -214,11 +231,24 @@ void ultramodern::sleep_milliseconds(uint32_t millis) {
 
 void ultramodern::sleep_until(const std::chrono::high_resolution_clock::time_point& time_point) {
     auto time_now = std::chrono::high_resolution_clock::now();
-    if (time_point > time_now) {
-        long long delta_ms = std::chrono::ceil<std::chrono::milliseconds>(time_point - time_now).count();
-        // printf("Sleeping %lld %d ms\n", delta_ms, (uint32_t)delta_ms);
-        Sleep(delta_ms);
+    if (time_point <= time_now) {
+        return;
     }
+    // A high-resolution waitable timer (Windows 10 1803+) wakes within
+    // ~0.5 ms of the deadline instead of the next ms boundary.
+    thread_local HANDLE precise_timer = CreateWaitableTimerExW(nullptr, nullptr,
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    const long long delta_100ns = std::chrono::duration_cast<std::chrono::nanoseconds>(time_point - time_now).count() / 100;
+    if (precise_timer != nullptr && delta_100ns > 0) {
+        LARGE_INTEGER due_time;
+        due_time.QuadPart = -delta_100ns;
+        if (SetWaitableTimerEx(precise_timer, &due_time, 0, nullptr, nullptr, nullptr, 0)) {
+            WaitForSingleObject(precise_timer, INFINITE);
+            return;
+        }
+    }
+    long long delta_ms = std::chrono::ceil<std::chrono::milliseconds>(time_point - time_now).count();
+    Sleep(static_cast<DWORD>(delta_ms));
 }
 
 #else

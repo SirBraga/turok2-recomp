@@ -7,6 +7,13 @@
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
 
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per vertex/message/DMA cost milliseconds per frame.
+static bool env_cached_turok2_runtime_diagnostics() {
+    static const bool enabled = std::getenv("TUROK2_RUNTIME_DIAGNOSTICS") != nullptr;
+    return enabled;
+}
+
 struct QueuedMessage {
     PTR(OSMesgQueue) mq;
     OSMesg mesg;
@@ -93,7 +100,7 @@ s32 MQ_IS_FULL(OSMesgQueue* mq) {
 bool do_send(RDRAM_ARG PTR(OSMesgQueue) mq_, OSMesg msg, bool jam, bool block) {
     OSMesgQueue* mq = TO_PTR(OSMesgQueue, mq_);
     const uint32_t trace_queue_addr = static_cast<uint32_t>(mq_);
-    const bool trace_turok_main_queue = std::getenv("TUROK2_RUNTIME_DIAGNOSTICS") != nullptr &&
+    const bool trace_turok_main_queue = env_cached_turok2_runtime_diagnostics() &&
         (trace_queue_addr == 0x8011AD28u || trace_queue_addr == 0x8011ADD0u ||
          trace_queue_addr == 0x8011AE08u);
     static uint32_t traced_main_sends = 0;
@@ -134,7 +141,7 @@ bool do_send(RDRAM_ARG PTR(OSMesgQueue) mq_, OSMesg msg, bool jam, bool block) {
     PTR(PTR(OSThread)) blocked_queue = GET_MEMBER(OSMesgQueue, mq_, blocked_on_recv);
     if (!ultramodern::thread_queue_empty(PASS_RDRAM blocked_queue)) {
         PTR(OSThread) resumed = ultramodern::thread_queue_pop(PASS_RDRAM blocked_queue);
-        if (std::getenv("TUROK2_RUNTIME_DIAGNOSTICS") != nullptr) {
+        if (env_cached_turok2_runtime_diagnostics()) {
             fprintf(stderr,
                 "[mq:wake] q=%08X msg=%08X valid=%d count=%d recv_head_after=%08X resumed=%08X external=%d\n",
                 static_cast<uint32_t>(mq_), static_cast<uint32_t>(msg),
@@ -161,7 +168,7 @@ bool do_send(RDRAM_ARG PTR(OSMesgQueue) mq_, OSMesg msg, bool jam, bool block) {
 bool do_recv(RDRAM_ARG PTR(OSMesgQueue) mq_, PTR(OSMesg) msg_, bool block) {
     OSMesgQueue* mq = TO_PTR(OSMesgQueue, mq_);
     const uint32_t trace_queue_addr = static_cast<uint32_t>(mq_);
-    const bool trace_turok_main_queue = std::getenv("TUROK2_RUNTIME_DIAGNOSTICS") != nullptr &&
+    const bool trace_turok_main_queue = env_cached_turok2_runtime_diagnostics() &&
         (trace_queue_addr == 0x8011AD28u || trace_queue_addr == 0x8011ADD0u ||
          trace_queue_addr == 0x8011AE08u);
     static uint32_t traced_main_recvs = 0;

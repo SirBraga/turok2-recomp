@@ -5,7 +5,11 @@
 #include "rt64_interpreter.h"
 
 #include <cassert>
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 
 //#define DUMP_DISPLAY_LISTS
 
@@ -154,6 +158,80 @@ namespace RT64 {
         state->dlCpuProfiler.end();
     }
 
+    // TUROK2_HITCH_LOG: once a second, print where HLE display list parse
+    // time goes, per GBI opcode (inclusive of everything the handler does,
+    // e.g. G_TRI1 includes vertex/tri setup and any fullSync it triggers).
+    namespace {
+        struct OpcodeProfile {
+            const bool enabled = std::getenv("TUROK2_HITCH_LOG") != nullptr;
+            std::array<double, 256> ms{};
+            std::array<uint64_t, 256> count{};
+            uint64_t lists = 0;
+            std::chrono::steady_clock::time_point windowStart = std::chrono::steady_clock::now();
+
+            std::array<double, 256> listMs{};
+
+            void add(uint8_t opCode, std::chrono::steady_clock::duration elapsed) {
+                const double elapsedMs = std::chrono::duration<double, std::milli>(elapsed).count();
+                ms[opCode] += elapsedMs;
+                listMs[opCode] += elapsedMs;
+                count[opCode]++;
+            }
+
+            void reportSlowList() {
+                double listTotal = 0.0;
+                int worst = 0;
+                for (int i = 0; i < 256; i++) {
+                    listTotal += listMs[i];
+                    if (listMs[i] > listMs[worst]) {
+                        worst = i;
+                    }
+                }
+                static uint64_t slowReports = 0;
+                if ((listTotal > 6.0) && (slowReports < 3000)) {
+                    slowReports++;
+                    std::fprintf(stderr, "[dl:slow] list=%.1fms worst-op=%02X=%.1fms\n", listTotal, worst, listMs[worst]);
+                }
+                listMs.fill(0.0);
+            }
+
+            void endList() {
+                reportSlowList();
+                lists++;
+                const auto now = std::chrono::steady_clock::now();
+                const double window = std::chrono::duration<double>(now - windowStart).count();
+                if (window < 1.0) {
+                    return;
+                }
+                std::array<int, 256> order;
+                for (int i = 0; i < 256; i++) {
+                    order[i] = i;
+                }
+                std::sort(order.begin(), order.end(), [this](int a, int b) { return ms[a] > ms[b]; });
+                double total = 0.0;
+                for (double value : ms) {
+                    total += value;
+                }
+                std::fprintf(stderr, "[dl:ops] lists/s=%.0f parse/list=%.2fms top:", lists / window, (lists > 0) ? (total / lists) : 0.0);
+                for (int i = 0; i < 6; i++) {
+                    const int op = order[i];
+                    if (count[op] == 0) {
+                        break;
+                    }
+                    std::fprintf(stderr, " %02X=%.2fms/list(n=%llu/list)", op, ms[op] / lists,
+                        static_cast<unsigned long long>(count[op] / lists));
+                }
+                std::fprintf(stderr, "\n");
+                ms.fill(0.0);
+                count.fill(0);
+                lists = 0;
+                windowStart = now;
+            }
+        };
+
+        OpcodeProfile opProfile;
+    }
+
     void Interpreter::processDisplayLists(uint32_t dlStartAdddress, DisplayList *dlStart) {
         assert(hleGBI != nullptr);
 
@@ -255,6 +333,7 @@ namespace RT64 {
             const uint32_t commandW1 = dl->w1;
             const size_t returnDepthBefore = state->returnAddressStack.size();
 
+            const auto opStart = opProfile.enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             if ((extendedOpCode != 0) && (opCode == extendedOpCode)) {
                 extendedFunction(state, &dl);
             }
@@ -271,6 +350,9 @@ namespace RT64 {
                 else {
                     RT64_LOG_PRINTF("DL Parser ran into an unknown opCode (GBI %u): %u / 0x%X", uint32_t(hleGBI->ucode), opCode, opCode);
                 }
+            }
+            if (opProfile.enabled) {
+                opProfile.add(opCode, std::chrono::steady_clock::now() - opStart);
             }
 
             if ((dl != commandDl) || (opCode == 0xDE) || (opCode == 0xDF)) {
@@ -291,5 +373,8 @@ namespace RT64 {
         }
 
         state->dlCpuProfiler.end();
+        if (opProfile.enabled) {
+            opProfile.endList();
+        }
     }
 };

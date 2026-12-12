@@ -1053,7 +1053,29 @@ reason=runaway`. The age hold is not the F7 crash.
 `TUROK2_CACHE_AGE_HOLD=1` (opt-in) holds only the `age++` at
 `gCache+0xC0C`; `func_00203330` is heap compaction (skips `flags & 0x701`,
 memmoves blocks), which is why the old whole-Advance hold starved it.
-Adia pistol-gate eye-test still pending.
+Adia pistol-gate eye-test **PASSED 2026-12-12**; the age hold is now default
+on (opt-out `TUROK2_NO_CACHE_AGE_HOLD=1`).
+
+### Windows stutter — per-call getenv (2026-12-12)
+
+User felt drops on Windows (Ryzen 5 5600XT + GTX 1660 Ti, 1080p MSAA4X,
+unique 120). `TUROK2_HITCH_LOG=1` traces: `[hitch]` (game Update gap > 12 ms),
+`[hitch:present]`, `[hitch:gfx]` (send_dl vs inline present),
+`[hitch:barrier]`, `[render:avg]`, `[dl:ops]` (per-GBI-opcode parse time),
+`[rt64:shader]`. Findings, in order:
+
+1. GPU was never the cause: `[render:avg]` ~1.4 ms/frame, no barrier stalls.
+2. Win32 `Sleep` rounds to the 15.6 ms tick: ultramodern `sleep_until` and
+   RT64's 100 us sleeps. Fixed with `timeBeginPeriod(1)` plus a
+   high-resolution waitable timer in `ultramodern/src/timer.cpp`.
+3. The real cost was HLE parse: ~6.5 ms/list, G_VTX (01) 3.1 ms/list,
+   G_TRI2 1.3 ms/list. `applyAcclaimLighting` called
+   `std::getenv("TUROK2_ACCLAIM_TRACE")` **per vertex**, `drawIndexedTri`
+   called getenv per triangle, and mesgqueue / pi / audio paths per call.
+   MSVC getenv locks and scans the environment. Cached them all:
+   parse 1.6 ms/list, G_VTX 0.08 ms/list, Update gaps 1700 → 55. User:
+   drops gone. **Never call getenv on a hot path; cache it in a static.**
+
 
 ### Expand — do not scale projection translation
 

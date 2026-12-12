@@ -20,6 +20,20 @@
 #include "ultramodern/rsp.hpp"
 #include "ultramodern/renderer_context.hpp"
 
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per vertex/message/DMA cost milliseconds per frame.
+static bool env_cached_turok2_gfx_frame_trace() {
+    static const bool enabled = std::getenv("TUROK2_GFX_FRAME_TRACE") != nullptr;
+    return enabled;
+}
+
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per vertex/message/DMA cost milliseconds per frame.
+static bool env_cached_turok2_gfx_diagnostics() {
+    static const bool enabled = std::getenv("TUROK2_GFX_DIAGNOSTICS") != nullptr;
+    return enabled;
+}
+
 static ultramodern::events::callbacks_t events_callbacks{};
 
 void ultramodern::events::set_callbacks(const ultramodern::events::callbacks_t& callbacks) {
@@ -313,7 +327,7 @@ void vi_thread_func() {
             // how often the game swaps.
             {
                 static const auto first = std::chrono::steady_clock::now();
-                if ((getenv("TUROK2_GFX_DIAGNOSTICS") != nullptr) &&
+                if ((env_cached_turok2_gfx_diagnostics()) &&
                     (turok_vi_trace != 0) && ((turok_vi_trace % 600) == 0)) {
                     const double seconds = std::chrono::duration<double>(
                         std::chrono::steady_clock::now() - first).count();
@@ -324,7 +338,7 @@ void vi_thread_func() {
                 }
             }
 
-            if ((getenv("TUROK2_GFX_DIAGNOSTICS") != nullptr) &&
+            if ((env_cached_turok2_gfx_diagnostics()) &&
                 (turok_vi_trace < 20 || (turok_vi_trace % 120) == 0)) {
                 fprintf(stderr, "[vi:tick] n=%u remain=%d q=%08X msg=%08X retraces=%d mode=%p cur=%d fb=%08X origin=%08X hstart=%08X\n",
                     turok_vi_trace, remaining_retraces, static_cast<uint32_t>(cur_state->mq),
@@ -430,6 +444,31 @@ void ultramodern::trigger_config_action() {
 std::atomic<ultramodern::renderer::SetupResult> renderer_setup_result = ultramodern::renderer::SetupResult::Success;
 std::atomic<ultramodern::renderer::GraphicsApi> renderer_chosen_api = ultramodern::renderer::GraphicsApi::Auto;
 
+// TUROK2_HITCH_LOG: split a slow gfx task into RT64 DL parse (send_dl) and
+// the inline present (update_screen); the game waits on both before its next
+// Update, since SP/DP completion and the next dequeue share this thread.
+static void log_gfx_task_hitch(std::chrono::high_resolution_clock::time_point dl_start,
+                               std::chrono::high_resolution_clock::time_point dl_end,
+                               std::chrono::high_resolution_clock::time_point present_start) {
+    static const bool enabled = getenv("TUROK2_HITCH_LOG") != nullptr;
+    if (!enabled) {
+        return;
+    }
+    static std::chrono::high_resolution_clock::time_point last_start{};
+    static uint64_t reports = 0;
+    const auto now = std::chrono::high_resolution_clock::now();
+    const double dl_ms = std::chrono::duration<double, std::milli>(dl_end - dl_start).count();
+    const double present_ms = std::chrono::duration<double, std::milli>(now - present_start).count();
+    const double since_last_ms = (last_start.time_since_epoch().count() == 0) ? 0.0 :
+        std::chrono::duration<double, std::milli>(dl_start - last_start).count();
+    last_start = dl_start;
+    if ((dl_ms + present_ms > 6.0) && (reports < 3000)) {
+        reports++;
+        fprintf(stderr, "[hitch:gfx] dl=%.1fms present=%.1fms since-last-task=%.1fms\n",
+            dl_ms, present_ms, since_last_ms);
+    }
+}
+
 void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_ready, ultramodern::renderer::WindowHandle window_handle) {
     bool enabled_instant_present = false;
     using namespace std::chrono_literals;
@@ -489,12 +528,14 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                 // most recently completed VI buffer is handed to RT64. This also
                 // prevents partial menu/weapon layers from being exposed as a
                 // complete frame.
+                [[maybe_unused]] auto present_start = std::chrono::high_resolution_clock::now();
                 if (present_after_display_list()) {
                     events_context.vi.update_screen_regs = events_context.vi.regs;
                     renderer_context->update_screen();
                     display_refresh_rate = renderer_context->get_display_framerate();
                     resolution_scale = renderer_context->get_resolution_scale();
                 }
+                log_gfx_task_hitch(renderer_start, renderer_end, present_start);
                 // TODO hook the parsed event up to the actual parsing point when a callback is added to RT64.
                 ultramodern::extensions::on_displaylist_parsed(displaylist);
                 ultramodern::extensions::on_displaylist_completed(displaylist);
@@ -591,7 +632,7 @@ extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
     // rotates through three buffers, so any stride that is a multiple of three
     // always lands on the same phase and makes a healthy rotation look like a
     // VI stuck on one buffer.
-    if (getenv("TUROK2_GFX_DIAGNOSTICS") != nullptr) {
+    if (env_cached_turok2_gfx_diagnostics()) {
         static constexpr uint32_t max_tracked = 8;
         static uint32_t addresses[max_tracked] = {};
         static uint32_t counts[max_tracked] = {};
@@ -1924,7 +1965,7 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
     uint32_t task_count = debug_task_count.fetch_add(1);
     // Also sample periodically, so a display list that keeps changing size can be
     // told apart from a frame that has gone static.
-    if ((getenv("TUROK2_GFX_DIAGNOSTICS") != nullptr) &&
+    if ((env_cached_turok2_gfx_diagnostics()) &&
         (task_count < 8 || (task_count % 300) == 0)) {
         fprintf(stderr,
             "[rsp submit] #%u task=%08X type=%u flags=%08X ucode=%08X data=%08X data_size=%u output=%08X output_size=%08X\n",
@@ -1952,7 +1993,7 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
     //
     // The earlier note that this was "a constant 448 byte list every frame" no
     // longer holds: the top level grows to 16232 bytes once the game is running.
-    if ((getenv("TUROK2_GFX_DIAGNOSTICS") != nullptr) &&
+    if ((env_cached_turok2_gfx_diagnostics()) &&
         task->t.type == M_GFXTASK) {
         // Dump the first list and one from well after the opening sequence has
         // been triggered, so the two can be compared for geometry commands.
@@ -1999,7 +2040,7 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
         // rendered with the framebuffer selected by osViSwapBuffer.  This is
         // intentionally separate from the verbose command dump so a few
         // seconds of menu animation remain readable.
-        if (getenv("TUROK2_GFX_FRAME_TRACE") != nullptr) {
+        if (env_cached_turok2_gfx_frame_trace()) {
             fprintf(stderr,
                 "[gfx:frame] #%u target=%08X bytes=%u commands=%u fill=%u texrect=%u tri=%u glyph=%u extent=(%u,%u)-(%u,%u)\n",
                 this_index, stats.cimg_address,
@@ -2059,7 +2100,7 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
             normalized_task.t.data_size &= 0x1FFFFFFFU;
         }
 
-        if ((getenv("TUROK2_GFX_DIAGNOSTICS") != nullptr) && task_count < 32 &&
+        if ((env_cached_turok2_gfx_diagnostics()) && task_count < 32 &&
             normalized_task.t.data_size != task->t.data_size) {
             fprintf(stderr, "[rsp normalize] data_size=%u\n", normalized_task.t.data_size);
         }

@@ -69,6 +69,13 @@
 #include "crash_diagnostics.h"
 #include "debug_tools.h"
 
+// Cached: getenv takes a CRT lock and scans the environment on Windows,
+// so calling it per audio DMA cost time on the audio path.
+static bool env_cached_turok2_audio_diagnostics() {
+    static const bool enabled = std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr;
+    return enabled;
+}
+
 extern "C" void recomp_entrypoint(uint8_t*, recomp_context*);
 gpr get_entrypoint_address();
 void turok2_on_init(uint8_t*, recomp_context*);
@@ -398,7 +405,7 @@ void set_audio_frequency(uint32_t frequency) {
 
     audio_sample_rate = frequency;
     update_audio_converter();
-    if (std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr) {
+    if (env_cached_turok2_audio_diagnostics()) {
         std::fprintf(stderr, "[audio] game frequency=%u Hz\n", frequency);
     }
 }
@@ -483,7 +490,7 @@ void queue_audio_samples(int16_t* audio_data, size_t sample_count) {
 
     static uint64_t queued_buffers = 0;
     queued_buffers++;
-    if ((std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr) &&
+    if ((env_cached_turok2_audio_diagnostics()) &&
         ((queued_buffers <= 30) || ((queued_buffers % 120) == 0))) {
         std::fprintf(stderr,
             "[audio] buffer=%llu input_samples=%zu output_bytes=%u peak=%d queued_bytes=%u\n",
@@ -1335,7 +1342,7 @@ RspExitReason turok2_audio_rsp(uint8_t* rdram, uint32_t ucode_addr) {
     dma_rdram_to_dmem(rdram, 0, current_audio_ucode_data, 0xF80 - 1);
     static bool reported_audio_layout = false;
     if (!reported_audio_layout &&
-        (std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr)) {
+        (env_cached_turok2_audio_diagnostics())) {
         reported_audio_layout = true;
         const uint32_t command_physical = current_audio_commands & 0x1FFFFFFFU;
         std::fprintf(stderr, "[audio] dispatch@0010:");
@@ -1359,7 +1366,7 @@ RspExitReason turok2_audio_rsp(uint8_t* rdram, uint32_t ucode_addr) {
     }
     static bool dumped_ucode = false;
     if (!dumped_ucode &&
-        (std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr)) {
+        (env_cached_turok2_audio_diagnostics())) {
         dumped_ucode = true;
         std::array<uint8_t, 0x1000> logical_ucode{};
         for (size_t i = 0; i < logical_ucode.size(); ++i) {
@@ -1374,7 +1381,7 @@ RspExitReason turok2_audio_rsp(uint8_t* rdram, uint32_t ucode_addr) {
     }
     static uint64_t audio_tasks = 0;
     audio_tasks++;
-    const bool report_dma = (std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr) &&
+    const bool report_dma = (env_cached_turok2_audio_diagnostics()) &&
         ((audio_tasks <= 8) || ((audio_tasks % 120) == 0));
     const std::vector<AudioDmaCommand> dma_commands = inspect_audio_commands(rdram, report_dma);
     RspExitReason result = aspMain(rdram, ucode_addr);
@@ -1392,7 +1399,7 @@ RspExitReason turok2_audio_rsp(uint8_t* rdram, uint32_t ucode_addr) {
     }
     static bool reported_commands = false;
     if (!reported_commands &&
-        (std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr)) {
+        (env_cached_turok2_audio_diagnostics())) {
         reported_commands = true;
         const uint32_t command_physical = current_audio_commands & 0x1FFFFFFFU;
         size_t nonzero_command_bytes = 0;
@@ -1419,7 +1426,7 @@ RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
         current_audio_ucode_data = task->t.ucode_data;
         static bool reported_audio_task = false;
         if (!reported_audio_task &&
-            (std::getenv("TUROK2_AUDIO_DIAGNOSTICS") != nullptr)) {
+            (env_cached_turok2_audio_diagnostics())) {
             reported_audio_task = true;
             std::fprintf(stderr,
                 "[audio] OSTask boot=%08" PRIX32 "/%" PRIu32

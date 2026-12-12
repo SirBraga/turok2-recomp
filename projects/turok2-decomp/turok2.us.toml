@@ -1059,7 +1059,8 @@ text = """
 # T3 CCache__Advance (tengine.c, after gFrameIncrement). T2 is
 # func_00204DE0: countdown at gCache+0xC08, age++ at +0xC0C, then
 # up to 10 func_00203330 evicts. Unique 120 ages the grid LRU 4×.
-# Same leftover as 0x6D20. Opt-out: TUROK2_NO_CACHE_ADVANCE_HOLD=1.
+# Whole-Advance hold is opt-in (TUROK2_CACHE_ADVANCE_HOLD=1); the age-only
+# hold is default on (opt-out TUROK2_NO_CACHE_AGE_HOLD=1).
 [[patches.hook]]
 func = "func_00204DE0"
 before_vram = 0x00204DE0

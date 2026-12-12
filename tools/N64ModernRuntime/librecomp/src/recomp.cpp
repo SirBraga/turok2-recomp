@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -885,10 +886,27 @@ void recomp::start(const recomp::Configuration& cfg) {
         while (!wait_for_game_started(rdram, &context)) {}
     }, window_handle, rdram};
 
+    // TUROK2_HITCH_LOG: this loop owns the window message pump. A slow pass
+    // leaves window messages unanswered, which can hold up the swap chain.
+    static const bool hitch_log = std::getenv("TUROK2_HITCH_LOG") != nullptr;
+    auto last_pass = std::chrono::steady_clock::now();
     while (!exited) {
         ultramodern::sleep_milliseconds(1);
+        const auto gfx_start = std::chrono::steady_clock::now();
         if (gfx_callbacks.update_gfx != nullptr) {
             gfx_callbacks.update_gfx(gfx_data);
+        }
+        if (hitch_log) {
+            static uint64_t reports = 0;
+            const auto now = std::chrono::steady_clock::now();
+            const double pass_ms = std::chrono::duration<double, std::milli>(now - last_pass).count();
+            const double gfx_ms = std::chrono::duration<double, std::milli>(now - gfx_start).count();
+            if ((pass_ms > 8.0) && (reports < 3000)) {
+                reports++;
+                fprintf(stderr, "[hitch:mainloop] t=%.0f pass=%.1fms update_gfx=%.1fms\n",
+                    std::chrono::duration<double, std::milli>(now.time_since_epoch()).count(), pass_ms, gfx_ms);
+            }
+            last_pass = now;
         }
     }
 
