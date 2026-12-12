@@ -6,6 +6,7 @@
 
 #include <cassert>
 #include <cinttypes>
+#include <unordered_set>
 
 #include "rt64_gbi_extended.h"
 #include "rt64_gbi_f3d.h"
@@ -519,15 +520,17 @@ namespace RT64 {
         // Update the cached GBI to use the instance's flags.
         gbi.flags = matchingInstance->flags;
 
-        // TEMPORARY DIAGNOSTIC: report which database entry matched. An entry
-        // whose ucode is Unknown only gets the RDP command subset installed,
-        // because the switch above has no case for it and its assert is compiled
-        // out in optimized builds. The display list commands are then left
-        // unhandled, which produces nonsensical tile parameters downstream.
-        fprintf(stderr, "[rt64:gbi] matched \"%s\" ucode=%d%s\n",
-            matchingInstance->name, int(matchingInstance->ucode),
-            matchingInstance->ucode == GBIUCode::Unknown ? "  <<< UNKNOWN, only RDP commands installed" : "");
-        fflush(stderr);
+        // Report each database entry once. An entry whose ucode is Unknown only
+        // gets the RDP command subset installed, because the switch above has
+        // no case for it and its assert is compiled out in optimized builds.
+        // Turok swaps F3DEX2/L3DEX2 several times per frame, so an unthrottled
+        // print here flushed stderr thousands of times and hitched the game.
+        static std::unordered_set<const void *> reportedInstances;
+        if (reportedInstances.insert(matchingInstance).second) {
+            fprintf(stderr, "[rt64:gbi] matched \"%s\" ucode=%d%s\n",
+                matchingInstance->name, int(matchingInstance->ucode),
+                matchingInstance->ucode == GBIUCode::Unknown ? "  <<< UNKNOWN, only RDP commands installed" : "");
+        }
 
         return &gbi;
     }

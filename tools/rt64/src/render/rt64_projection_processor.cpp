@@ -4,6 +4,9 @@
 
 #include "rt64_projection_processor.h"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "common/rt64_math.h"
 #include "hle/rt64_workload_queue.h"
 
@@ -14,7 +17,18 @@ namespace RT64 {
         // isolated frames into the fog fill (Expand flats).
         matrix[0][0] *= aspectRatioScale;
     }
-    
+
+    inline void scaleClipX(interop::float4x4 &matrix, const float aspectRatioScale) {
+        for (uint32_t r = 0; r < 4; r++) {
+            matrix[r][0] *= aspectRatioScale;
+        }
+    }
+
+    inline bool recomposeViewProj() {
+        static const bool enabled = std::getenv("TUROK2_EXPAND_RECOMPOSE") != nullptr;
+        return enabled;
+    }
+
     // ProjectionProcessor
 
     ProjectionProcessor::ProjectionProcessor() { }
@@ -140,10 +154,33 @@ namespace RT64 {
                 prevProjTransform = projMatrix;
             }
 
-            viewProjMatrix = hlslpp::mul(viewMatrix, projMatrix);
-
             interop::float4x4 &prevViewProjTransform = drawData.prevViewProjTransforms[proj.transformsIndex];
-            prevViewProjTransform = hlslpp::mul(prevViewTransform, prevProjTransform);
+            const bool interpolating = (rigidBody != nullptr) && (p.curFrameWeight < 0.999f);
+            const bool debuggerCamera = workload.debuggerCamera.enabled && (proj.type == Projection::Type::Perspective) && (workload.debuggerCamera.sceneIndex == sceneIndex);
+            if (interpolating || debuggerCamera || recomposeViewProj()) {
+                viewProjMatrix = hlslpp::mul(viewMatrix, projMatrix);
+                prevViewProjTransform = hlslpp::mul(prevViewTransform, prevProjTransform);
+            }
+            else {
+                static const bool diagnostics = std::getenv("TUROK2_WIDESCREEN_DIAGNOSTICS") != nullptr;
+                static uint64_t staleReports = 0;
+                if (diagnostics && (staleReports < 400)) {
+                    const interop::float4x4 split = hlslpp::mul(drawData.viewTransforms[proj.transformsIndex], drawData.projTransforms[proj.transformsIndex]);
+                    const float diff = matrixDifference(split, drawData.viewProjTransforms[proj.transformsIndex]);
+                    if (diff > 1e-3f) {
+                        staleReports++;
+                        std::fprintf(stderr, "[rt64:stale-split] #%llu transform=%u type=%u diff=%.4f\n",
+                            static_cast<unsigned long long>(staleReports), proj.transformsIndex,
+                            static_cast<unsigned>(proj.type), diff);
+                    }
+                }
+                // The view/proj split goes stale when the game pokes the
+                // projection through G_MW_MATRIX or a non-affine multiply;
+                // only viewProj tracks those. Widen the authored viewProj.
+                viewProjMatrix = drawData.viewProjTransforms[proj.transformsIndex];
+                scaleClipX(viewProjMatrix, projRatioScale);
+                prevViewProjTransform = viewProjMatrix;
+            }
         }
     }
 

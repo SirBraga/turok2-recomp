@@ -1066,9 +1066,11 @@ before_vram = 0x00204DE0
 text = """
     {
         extern int turok2_skip_cache_advance(void);
+        extern void turok2_hold_cache_age(uint8_t* rdram);
         if (turok2_skip_cache_advance()) {
             return;
         }
+        turok2_hold_cache_age(rdram);
     }
 """
 

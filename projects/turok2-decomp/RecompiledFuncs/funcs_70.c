@@ -5156,6 +5156,7 @@ L_00444AA4:
     ctx->r29 = ADD32(ctx->r29, 0XB0);
 ;}
 extern int turok2_skip_cache_advance(void);
+extern void turok2_hold_cache_age(uint8_t* rdram);
 
 RECOMP_FUNC void func_00204DE0(uint8_t* rdram, recomp_context* ctx) {
     uint64_t hi = 0, lo = 0, result = 0;
@@ -5166,6 +5167,7 @@ RECOMP_FUNC void func_00204DE0(uint8_t* rdram, recomp_context* ctx) {
     if (turok2_skip_cache_advance()) {
         return;
     }
+    turok2_hold_cache_age(rdram);
     // 0x00204DE0: addiu       $sp, $sp, -0x18
     ctx->r29 = ADD32(ctx->r29, -0X18);
     // 0x00204DE4: sw          $s0, 0x10($sp)

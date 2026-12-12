@@ -2382,6 +2382,29 @@ extern "C" int turok2_skip_cache_advance(void) {
     return 1;
 }
 
+extern "C" void turok2_hold_cache_age(uint8_t* rdram) {
+    // func_00203330 is heap compaction, not age eviction: skipping the
+    // whole Advance starved it and crashed F7. Hold only the age++ at
+    // gCache+0xC0C so the LRU ages at the authored clock while
+    // compaction still runs every Update. Opt-in:
+    // TUROK2_CACHE_AGE_HOLD=1.
+    static const bool enabled = env_flag_on("TUROK2_CACHE_AGE_HOLD");
+    if (!enabled || preserve_authored_cadence()) {
+        return;
+    }
+    static LeftoverClock clock;
+    static bool noted = false;
+    if (leftover_step(clock, true)) {
+        return;
+    }
+    if (!noted) {
+        noted = true;
+        std::fprintf(stderr, "[cache:age] leftover hold (age only)\n");
+    }
+    const int32_t age_addr = static_cast<int32_t>(0x800D8DF0u);
+    MEM_W(0, age_addr) = MEM_W(0, age_addr) - 1;
+}
+
 extern "C" void turok2_patch_scene_draw_emit(uint8_t* rdram,
                                             recomp_context* ctx) {
     (void)rdram;

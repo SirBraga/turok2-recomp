@@ -1026,6 +1026,35 @@ colour back into the RSP vertex cache. Do not retry model/world.
 `TUROK2_ACCLAIM_SPACE=model|world|view|clip` (default clip).
 `TUROK2_ACCLAIM_TRACE=1` logs live lights + vertex hits.
 
+### Expand — stale view/proj split (2026-12-12)
+
+**`[0][0]`-only eye-test FAILED 2026-12-12** (Windows build): stairs and
+Adon cinema still flash in Expand. Every Expand attempt so far went through
+`ProjectionProcessor`, which rebuilds `modViewProj = view * proj` from the
+RSP split. Original skips the processor (`aspectRatioScale == 1`) and
+uploads the authored `viewProjTransforms`. The split goes stale on
+`G_MW_MATRIX` inserts into viewProj (`RSP::insertMatrix`) and non-affine
+projection multiplies; only viewProj tracks those. Now the processor widens
+the authored viewProj (clip X column) unless interpolating or debugger
+camera. Old path: `TUROK2_EXPAND_RECOMPOSE=1`. Proof log:
+`TUROK2_WIDESCREEN_DIAGNOSTICS=1` prints `[rt64:stale-split]`.
+
+**Eye-test PASSED 2026-12-12:** stairs and Adon cinema clean in Expand.
+Log hit the 400-line cap of `[rt64:stale-split]` (diff 0.001–0.005),
+so the split really drifts. Do not go back to view*proj for Expand.
+
+### F7 quickload — pre-existing audio loss and crash (2026-12-12)
+
+A/B on Windows with `TUROK2_CACHE_AGE_HOLD` **off**: F5, F7 → sound gone;
+second F7 → silent exit. Same with the hold on. Cross-session F7 (save from
+an earlier process) also killed sound, froze, or hit `[rt64:bad-dl]
+reason=runaway`. The age hold is not the F7 crash.
+
+`TUROK2_CACHE_AGE_HOLD=1` (opt-in) holds only the `age++` at
+`gCache+0xC0C`; `func_00203330` is heap compaction (skips `flags & 0x701`,
+memmoves blocks), which is why the old whole-Advance hold starved it.
+Adia pistol-gate eye-test still pending.
+
 ### Expand — do not scale projection translation
 
 Aspect Original = no flats. Expand = flats. Viewport/scissor
