@@ -29,10 +29,14 @@ set(N64MODERNRUNTIME_ROOT
 file(GLOB RECOMPILED_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/RecompiledFuncs/*.c")
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/hybrid/hybrid.cmake")
+turok2_hybrid_rewrite_sources(RECOMPILED_SOURCES ${RECOMPILED_SOURCES})
+
 add_library(Turok2RecompiledFuncs STATIC ${RECOMPILED_SOURCES})
 
 target_include_directories(Turok2RecompiledFuncs PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/RecompiledFuncs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/hybrid"
     "${N64RECOMP_ROOT}/include")
 
 # The recompiled C is machine output: it reads uninitialised locals, calls
@@ -254,9 +258,10 @@ if(TUROK2_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/assets/gamecontrollerdb.txt"
                 "$<TARGET_FILE_DIR:Turok2Recompiled>/assets/gamecontrollerdb.txt"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher-background.png"
-                "$<TARGET_FILE_DIR:Turok2Recompiled>/assets/launcher-background.png"
+        COMMAND ${CMAKE_COMMAND}
+                "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher-art.png"
+                "-DDST=$<TARGET_FILE_DIR:Turok2Recompiled>/assets/launcher-art.png"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_if_exists.cmake"
         COMMAND ${CMAKE_COMMAND} -E make_directory
                 "${CMAKE_CURRENT_BINARY_DIR}/runtime-data/mods"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -268,3 +273,24 @@ if(TUROK2_BUILD_APP)
                 "${CMAKE_CURRENT_SOURCE_DIR}/mods"
                 "${CMAKE_CURRENT_SOURCE_DIR}/build-native/runtime-data/mods")
 endif()
+
+add_executable(Turok2HybridTest
+    src/crash_diagnostics.cpp
+    src/entrypoint.cpp
+    src/register_overlays.cpp
+    src/si.cpp
+    src/patches/native_60.cpp
+    hybrid/tests/clist_diff_test.cpp)
+
+target_include_directories(Turok2HybridTest PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/RecompiledFuncs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/rt64/src"
+    "${N64MODERNRUNTIME_ROOT}/N64Recomp/include"
+    "${N64MODERNRUNTIME_ROOT}/librecomp/include"
+    "${N64MODERNRUNTIME_ROOT}/ultramodern/include")
+
+target_link_libraries(Turok2HybridTest PRIVATE
+    Turok2RecompiledFuncs
+    librecomp
+    ultramodern)

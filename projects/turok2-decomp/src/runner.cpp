@@ -83,6 +83,7 @@ void turok2_on_thread_create(uint8_t*, recomp_context*);
 void register_turok2_sections();
 extern "C" void turok2_set_camera_scales(float fov_scale);
 extern "C" void turok2_set_engine_hz(int mode);
+#include "menu_mouse.h"
 extern RspUcodeFunc aspMain;
 
 void enable_texture_pack(recomp::mods::ModContext& context, const recomp::mods::ModHandle& mod) {
@@ -120,75 +121,78 @@ static recompui::Color with_a(recompui::Color c, uint8_t a) {
     return c;
 }
 
+static void set_color_ramp(recompui::theme::color base, recompui::theme::color light,
+                           recompui::theme::color dark, recompui::theme::color a5,
+                           recompui::theme::color a20, recompui::theme::color a30,
+                           recompui::theme::color a50, recompui::theme::color a80,
+                           recompui::Color value, recompui::Color value_light,
+                           recompui::Color value_dark) {
+    recompui::theme::set_theme_color(base, value);
+    recompui::theme::set_theme_color(light, value_light);
+    recompui::theme::set_theme_color(dark, value_dark);
+    recompui::theme::set_theme_color(a5, with_a(value, 13));
+    recompui::theme::set_theme_color(a20, with_a(value, 51));
+    recompui::theme::set_theme_color(a30, with_a(value, 77));
+    recompui::theme::set_theme_color(a50, with_a(value, 128));
+    recompui::theme::set_theme_color(a80, with_a(value, 204));
+}
+
 void apply_turok2_ui_theme() {
     using recompui::theme::color;
     using recompui::theme::Typography;
-    const recompui::Color paper = rgba(10, 8, 6);
-    const recompui::Color ink = rgba(236, 228, 214);
-    const recompui::Color rust = rgba(196, 82, 36);
-    const recompui::Color ochre = rgba(201, 160, 72);
-    const recompui::Color wash = rgba(201, 140, 72);
+    const recompui::Color base = rgba(11, 13, 17);
+    const recompui::Color ink = rgba(240, 242, 245);
+    const recompui::Color red = rgba(226, 65, 43);
+    const recompui::Color gold = rgba(242, 178, 51);
+    const recompui::Color white = rgba(255, 255, 255);
 
-    recompui::theme::set_theme_color(color::Background1, paper);
-    recompui::theme::set_theme_color(color::Background2, rgba(18, 14, 11));
-    recompui::theme::set_theme_color(color::Background3, rgba(28, 22, 17));
-    recompui::theme::set_theme_color(color::BGOverlay, with_a(wash, 28));
-    recompui::theme::set_theme_color(color::ModalOverlay, rgba(8, 6, 4, 235));
-    recompui::theme::set_theme_color(color::BGShadow, rgba(0, 0, 0, 96));
-    recompui::theme::set_theme_color(color::BGShadow2, rgba(8, 6, 4, 184));
+    recompui::theme::set_theme_color(color::Background1, base);
+    recompui::theme::set_theme_color(color::Background2, rgba(18, 21, 27));
+    recompui::theme::set_theme_color(color::Background3, rgba(26, 30, 38));
+    recompui::theme::set_theme_color(color::BGOverlay, with_a(white, 10));
+    recompui::theme::set_theme_color(color::ModalOverlay, rgba(6, 7, 10, 235));
+    recompui::theme::set_theme_color(color::BGShadow, rgba(0, 0, 0, 110));
+    recompui::theme::set_theme_color(color::BGShadow2, rgba(6, 7, 10, 190));
 
     recompui::theme::set_theme_color(color::Text, ink);
-    recompui::theme::set_theme_color(color::TextActive, rgba(245, 238, 226));
-    recompui::theme::set_theme_color(color::TextDim, rgba(196, 184, 166));
-    recompui::theme::set_theme_color(color::TextInactive, rgba(236, 228, 214, 153));
+    recompui::theme::set_theme_color(color::TextActive, white);
+    recompui::theme::set_theme_color(color::TextDim, rgba(160, 167, 180));
+    recompui::theme::set_theme_color(color::TextInactive, with_a(ink, 140));
     recompui::theme::set_theme_color(color::TextA5, with_a(ink, 13));
     recompui::theme::set_theme_color(color::TextA20, with_a(ink, 51));
     recompui::theme::set_theme_color(color::TextA30, with_a(ink, 77));
     recompui::theme::set_theme_color(color::TextA50, with_a(ink, 128));
     recompui::theme::set_theme_color(color::TextA80, with_a(ink, 204));
 
-    recompui::theme::set_theme_color(color::Primary, rust);
-    recompui::theme::set_theme_color(color::PrimaryL, rgba(232, 168, 112));
-    recompui::theme::set_theme_color(color::PrimaryD, rgba(122, 42, 18));
-    recompui::theme::set_theme_color(color::PrimaryA5, with_a(rust, 13));
-    recompui::theme::set_theme_color(color::PrimaryA20, with_a(rust, 51));
-    recompui::theme::set_theme_color(color::PrimaryA30, with_a(rust, 77));
-    recompui::theme::set_theme_color(color::PrimaryA50, with_a(rust, 128));
-    recompui::theme::set_theme_color(color::PrimaryA80, with_a(rust, 204));
+    set_color_ramp(color::Primary, color::PrimaryL, color::PrimaryD, color::PrimaryA5,
+                   color::PrimaryA20, color::PrimaryA30, color::PrimaryA50, color::PrimaryA80,
+                   red, rgba(245, 140, 120), rgba(140, 32, 18));
+    set_color_ramp(color::Secondary, color::SecondaryL, color::SecondaryD, color::SecondaryA5,
+                   color::SecondaryA20, color::SecondaryA30, color::SecondaryA50, color::SecondaryA80,
+                   gold, rgba(250, 214, 140), rgba(160, 110, 20));
+    set_color_ramp(color::A, color::AL, color::AD, color::AA5,
+                   color::AA20, color::AA30, color::AA50, color::AA80,
+                   red, rgba(245, 140, 120), rgba(140, 32, 18));
 
-    recompui::theme::set_theme_color(color::Secondary, ochre);
-    recompui::theme::set_theme_color(color::SecondaryL, rgba(232, 204, 140));
-    recompui::theme::set_theme_color(color::SecondaryD, rgba(140, 104, 32));
-    recompui::theme::set_theme_color(color::SecondaryA5, with_a(ochre, 13));
-    recompui::theme::set_theme_color(color::SecondaryA20, with_a(ochre, 51));
-    recompui::theme::set_theme_color(color::SecondaryA30, with_a(ochre, 77));
-    recompui::theme::set_theme_color(color::SecondaryA50, with_a(ochre, 128));
-    recompui::theme::set_theme_color(color::SecondaryA80, with_a(ochre, 204));
+    recompui::theme::set_theme_color(color::Border, with_a(white, 28));
+    recompui::theme::set_theme_color(color::BorderSoft, with_a(white, 14));
+    recompui::theme::set_theme_color(color::BorderHard, with_a(white, 56));
+    recompui::theme::set_theme_color(color::BorderSolid, with_a(white, 120));
+    recompui::theme::set_theme_color(color::Elevated, with_a(white, 12));
+    recompui::theme::set_theme_color(color::ElevatedSoft, with_a(white, 6));
+    recompui::theme::set_theme_color(color::ElevatedBorder, with_a(white, 40));
+    recompui::theme::set_theme_color(color::ElevatedBorderHard, with_a(white, 90));
 
-    recompui::theme::set_theme_color(color::A, rust);
-    recompui::theme::set_theme_color(color::AL, rgba(232, 168, 112));
-    recompui::theme::set_theme_color(color::AD, rgba(122, 42, 18));
-    recompui::theme::set_theme_color(color::AA5, with_a(rust, 13));
-    recompui::theme::set_theme_color(color::AA20, with_a(rust, 51));
-    recompui::theme::set_theme_color(color::AA30, with_a(rust, 77));
-    recompui::theme::set_theme_color(color::AA50, with_a(rust, 128));
-    recompui::theme::set_theme_color(color::AA80, with_a(rust, 204));
+    recompui::theme::set_border_radius_sm(6.0f);
+    recompui::theme::set_border_radius_md(8.0f);
+    recompui::theme::set_border_radius_lg(12.0f);
 
-    recompui::theme::set_theme_color(color::Elevated, with_a(wash, 28));
-    recompui::theme::set_theme_color(color::ElevatedSoft, with_a(wash, 14));
-    recompui::theme::set_theme_color(color::ElevatedBorder, with_a(wash, 180));
-    recompui::theme::set_theme_color(color::ElevatedBorderHard, wash);
-
-    recompui::theme::set_border_radius_sm(4.0f);
-    recompui::theme::set_border_radius_md(6.0f);
-    recompui::theme::set_border_radius_lg(8.0f);
-
-    recompui::theme::set_typography_preset(Typography::Header1, 44.0f, -0.02f, 700);
-    recompui::theme::set_typography_preset(Typography::Header2, 32.0f, -0.01f, 700);
+    recompui::theme::set_typography_preset(Typography::Header1, 56.0f, -0.01f, 800);
+    recompui::theme::set_typography_preset(Typography::Header2, 32.0f, 0.0f, 700);
     recompui::theme::set_typography_preset(Typography::Header3, 24.0f, 0.0f, 700);
-    recompui::theme::set_typography_preset(Typography::LabelLG, 22.0f, 0.02f, 600);
+    recompui::theme::set_typography_preset(Typography::LabelLG, 22.0f, 0.01f, 600);
     recompui::theme::set_typography_preset(Typography::LabelMD, 17.0f, 0.01f, 600);
-    recompui::theme::set_typography_preset(Typography::LabelSM, 13.0f, 0.08f, 600);
+    recompui::theme::set_typography_preset(Typography::LabelSM, 13.0f, 0.12f, 700);
     recompui::theme::set_typography_preset(Typography::LabelXS, 13.0f, 0.04f, 400);
     recompui::theme::set_typography_preset(Typography::Body, 16.0f, 0.0f, 400);
 }
@@ -609,6 +613,7 @@ void open_first_game_controller() {
 void sample_input();
 
 static std::atomic<bool> g_mouse_grabbed{false};
+static bool g_released_for_game_menu = false;
 static std::atomic<bool> g_look_captured{false};
 static std::mutex g_mouse_input_mutex;
 static float g_mouse_accum_x = 0.0f;
@@ -725,6 +730,16 @@ void update_gfx(void*) {
     if (menu_open && g_mouse_grabbed.load(std::memory_order_relaxed)) {
         set_mouse_grabbed(false);
     }
+    const bool game_menu = !menu_open && turok2_menu_recently_drawn();
+    if (game_menu && g_mouse_grabbed.load(std::memory_order_relaxed)) {
+        set_mouse_grabbed(false);
+        g_released_for_game_menu = true;
+    } else if (!game_menu && g_released_for_game_menu) {
+        g_released_for_game_menu = false;
+        if (!menu_open) {
+            set_mouse_grabbed(true);
+        }
+    }
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
         // Official bind + RmlUi queue. This port owns SDL_PollEvent, so the
@@ -781,6 +796,14 @@ void update_gfx(void*) {
                 }
                 break;
             case SDL_MOUSEBUTTONDOWN:
+                if (game_menu) {
+                    if (event.button.button == SDL_BUTTON_LEFT) {
+                        turok2_menu_mouse_click();
+                    } else if (event.button.button == SDL_BUTTON_RIGHT) {
+                        turok2_menu_mouse_back();
+                    }
+                    break;
+                }
                 if (!menu_open && !g_mouse_grabbed.load(std::memory_order_relaxed)) {
                     set_mouse_grabbed(true);
                 }
@@ -849,6 +872,14 @@ void update_gfx(void*) {
                 }
                 break;
             case SDL_MOUSEMOTION:
+                if (!g_mouse_grabbed.load(std::memory_order_relaxed) && window != nullptr) {
+                    int window_width = 0;
+                    int window_height = 0;
+                    SDL_GetWindowSize(window, &window_width, &window_height);
+                    turok2_menu_mouse_set_position(
+                        static_cast<float>(event.motion.x), static_cast<float>(event.motion.y),
+                        static_cast<float>(window_width), static_cast<float>(window_height));
+                }
                 if (!menu_open && g_mouse_grabbed.load(std::memory_order_relaxed)) {
                     // Both axes are raw angular deltas. Accumulating the pair
                     // under one lock preserves diagonal motion across threads.
@@ -1450,6 +1481,57 @@ void message_box(const char* message) {
     std::fprintf(stderr, "Turok2Recompiled: %s\n", message);
 }
 
+static void add_launcher_art(recompui::ContextId& context, recompui::Element* background) {
+    static constexpr const char* kArtSrc = "turok2-launcher-art";
+    static constexpr int kFadeSteps = 24;
+    static constexpr float kFadeStepWidth = 14.0f;
+    // The art is 2:3; on a 16:9 window its full-height width is 37.5% of the width.
+    static constexpr float kArtWidthPercent = 37.5f;
+    static bool art_registered = false;
+    if (!art_registered) {
+        const std::filesystem::path art_file =
+            recompui::file::get_asset_path("launcher-art.png");
+        std::ifstream stream(art_file, std::ios::binary);
+        if (stream) {
+            const std::vector<char> bytes{std::istreambuf_iterator<char>(stream),
+                                          std::istreambuf_iterator<char>()};
+            if (!bytes.empty()) {
+                recompui::queue_image_from_bytes_file(kArtSrc, bytes);
+                art_registered = true;
+            }
+        }
+    }
+    if (!art_registered) {
+        return;
+    }
+
+    recompui::Element* frame = context.create_element<recompui::Element>(background);
+    frame->set_position(recompui::Position::Absolute);
+    frame->set_top(0);
+    frame->set_bottom(0);
+    frame->set_right(0);
+    frame->set_width(kArtWidthPercent, recompui::Unit::Percent);
+
+    recompui::Image* art = context.create_element<recompui::Image>(frame, kArtSrc);
+    art->set_position(recompui::Position::Absolute);
+    art->set_top(0);
+    art->set_left(0);
+    art->set_width(100.0f, recompui::Unit::Percent);
+    art->set_height(100.0f, recompui::Unit::Percent);
+
+    const recompui::Color base = recompui::theme::get_theme_color(recompui::theme::color::Background1);
+    for (int step = 0; step < kFadeSteps; ++step) {
+        recompui::Element* fade = context.create_element<recompui::Element>(frame);
+        fade->set_position(recompui::Position::Absolute);
+        fade->set_top(0);
+        fade->set_bottom(0);
+        fade->set_left(step * kFadeStepWidth);
+        fade->set_width(kFadeStepWidth);
+        const float t = 1.0f - static_cast<float>(step) / kFadeSteps;
+        fade->set_background_color(with_a(base, static_cast<uint8_t>(255.0f * t * t)));
+    }
+}
+
 // Builds the first screen the player sees. The framework's default callback
 // would work, but it labels the menu from the generic game entry and leaves
 // the placeholder title in place.
@@ -1472,43 +1554,10 @@ void turok2_on_launcher_init(recompui::LauncherMenu* menu) {
 
     menu->remove_default_title();
 
-    recompui::Element* background = menu->get_background_wrapper();
     recompui::ContextId context = recompui::get_current_context();
-    static constexpr const char* kArtSrc = "turok2-launcher-art";
-    static bool art_registered = false;
-    if (!art_registered) {
-        const std::filesystem::path art_file =
-            recompui::file::get_asset_path("launcher-background.png");
-        std::ifstream stream(art_file, std::ios::binary);
-        if (stream) {
-            const std::vector<char> bytes{std::istreambuf_iterator<char>(stream),
-                                          std::istreambuf_iterator<char>()};
-            if (!bytes.empty()) {
-                recompui::queue_image_from_bytes_file(kArtSrc, bytes);
-                art_registered = true;
-            }
-        }
-        if (!art_registered) {
-            std::fprintf(stderr, "[ui] arte do launcher nao carregada: %s\n",
-                         art_file.string().c_str());
-        }
-    }
-
-    recompui::Image* art =
-        context.create_element<recompui::Image>(background, kArtSrc);
-    art->set_position(recompui::Position::Absolute);
-    art->set_top(0);
-    art->set_left(0);
-    art->set_width(100.0f, recompui::Unit::Percent);
-    art->set_height(100.0f, recompui::Unit::Percent);
-
-    recompui::Element* scrim = context.create_element<recompui::Element>(background);
-    scrim->set_position(recompui::Position::Absolute);
-    scrim->set_top(0);
-    scrim->set_left(0);
-    scrim->set_bottom(0);
-    scrim->set_width(36.0f, recompui::Unit::Percent);
-    scrim->set_background_color(rgba(8, 6, 4, 230));
+    recompui::Element* background = menu->get_background_wrapper();
+    background->set_background_color(recompui::theme::get_theme_color(recompui::theme::color::Background1));
+    add_launcher_art(context, background);
 
     recompui::Element* menu_container = menu->get_menu_container();
     menu_container->set_top(0);
@@ -1518,50 +1567,58 @@ void turok2_on_launcher_init(recompui::LauncherMenu* menu) {
 
     recompui::Element* rail = context.create_element<recompui::Element>(menu_container);
     rail->set_position(recompui::Position::Absolute);
-    rail->set_left(48.0f);
-    rail->set_bottom(56.0f);
-    rail->set_width(400.0f);
+    rail->set_left(96.0f);
+    rail->set_top(0);
+    rail->set_bottom(0);
+    rail->set_width(420.0f);
     rail->set_display(recompui::Display::Flex);
     rail->set_flex_direction(recompui::FlexDirection::Column);
+    rail->set_justify_content(recompui::JustifyContent::Center);
     rail->set_align_items(recompui::AlignItems::FlexStart);
-    rail->set_gap(28.0f);
+    rail->set_gap(48.0f);
 
     recompui::Element* title_block = context.create_element<recompui::Element>(rail);
     title_block->set_display(recompui::Display::Flex);
     title_block->set_flex_direction(recompui::FlexDirection::Column);
     title_block->set_align_items(recompui::AlignItems::FlexStart);
-    title_block->set_gap(8.0f);
-    title_block->set_width(100.0f, recompui::Unit::Percent);
+    title_block->set_gap(6.0f);
+
+    recompui::Label* eyebrow = context.create_element<recompui::Label>(
+        title_block, "RECOMPILED", recompui::theme::Typography::LabelSM);
+    eyebrow->set_color(recompui::theme::color::Primary);
 
     recompui::Label* title = context.create_element<recompui::Label>(
-        title_block, "TUROK 2", recompui::theme::Typography::Header1);
-    title->set_color(recompui::theme::color::Text);
-
-    recompui::Element* rule = context.create_element<recompui::Element>(title_block);
-    rule->set_width(72.0f);
-    rule->set_height(3.0f);
-    rule->set_background_color(recompui::theme::color::Primary);
+        title_block, "Turok 2", recompui::theme::Typography::Header1);
+    title->set_color(recompui::theme::color::TextActive);
 
     recompui::Label* subtitle = context.create_element<recompui::Label>(
-        title_block, "Seeds of Evil  ·  Recompiled",
-        recompui::theme::Typography::LabelMD);
-    subtitle->set_color(recompui::theme::color::Primary);
+        title_block, "Seeds of Evil", recompui::theme::Typography::LabelLG);
+    subtitle->set_color(recompui::theme::color::TextDim);
 
     std::u8string rom_id = entry.game_id;
     const bool rom_ready = recomp::is_rom_valid(rom_id);
-    recompui::Label* status = context.create_element<recompui::Label>(
-        title_block,
-        rom_ready ? "ROM NTSC-U pronta" : "Precisa da ROM NTSC-U de Turok 2",
+    recompui::Element* status = context.create_element<recompui::Element>(title_block);
+    status->set_display(recompui::Display::Flex);
+    status->set_align_items(recompui::AlignItems::Center);
+    status->set_gap(8.0f);
+    status->set_margin_top(14.0f);
+    recompui::Element* dot = context.create_element<recompui::Element>(status);
+    dot->set_width(8.0f);
+    dot->set_height(8.0f);
+    dot->set_border_radius(4.0f);
+    dot->set_background_color(rom_ready ? recompui::theme::color::Success : recompui::theme::color::Secondary);
+    recompui::Label* status_text = context.create_element<recompui::Label>(
+        status, rom_ready ? "ROM NTSC-U pronta" : "Selecione a ROM NTSC-U de Turok 2",
         recompui::theme::Typography::Body);
-    status->set_color(recompui::theme::color::TextDim);
+    status_text->set_color(recompui::theme::color::TextDim);
 
     options->set_parent(rail);
     options->set_position(recompui::Position::Relative);
     options->set_left(0);
     options->set_bottom(0);
-    options->set_width(100.0f, recompui::Unit::Percent);
+    options->set_width(280.0f);
     options->set_align_items(recompui::AlignItems::Stretch);
-    options->set_gap(4.0f);
+    options->set_gap(6.0f);
 }
 }
 

@@ -70,7 +70,14 @@ static int env_engine_hz_override() {
     return cached;
 }
 
+// Attract demos replay input recorded against the original variable
+// gNextTicks stream, so they only stay in sync on the authored scheduler.
+static std::atomic<bool> g_demo_playing{false};
+
 static int effective_engine_hz() {
+    if (g_demo_playing.load(std::memory_order_relaxed)) {
+        return 0;
+    }
     const int env = env_engine_hz_override();
     if (env >= 0) {
         return env;
@@ -195,6 +202,14 @@ static float visual_step_scale(uint8_t* rdram) {
 
 static uint32_t g_update_gen = 0;
 
+extern "C" float turok2_visual_step_scale(uint8_t* rdram) {
+    return visual_step_scale(rdram);
+}
+
+extern "C" uint32_t turok2_update_gen(void) {
+    return g_update_gen;
+}
+
 // TUROK2_CINEMA_AUTHORED=1 leaves cinema on the engine's own ticks (4 at NTSC
 // 60, so 15 Hz) while gameplay stays unique 60. Tried against the Adon
 // flat-frame flicker and it did NOT help: cinema at 15 Hz still flickers while
@@ -206,10 +221,22 @@ static bool cinema_authored_cadence() {
 }
 
 extern "C" void turok2_patch_restore_resource_table(uint8_t* rdram, recomp_context* ctx);
+
+static void track_demo_playback(uint8_t* rdram) {
+    constexpr int32_t kDemoPlayer = 0x800F56B0;
+    const bool playing = MEM_W(kDemoPlayer, 0x4) != 0 || MEM_W(kDemoPlayer, 0x8) != 0;
+    if (g_demo_playing.exchange(playing, std::memory_order_relaxed) != playing) {
+        reset_increment_clock();
+        std::fprintf(stderr, "[fps:engine] attract demo %s, hz=%s\n",
+                     playing ? "started" : "ended", engine_mode_name());
+    }
+}
+
 extern "C" void turok2_patch_native_60(uint8_t* rdram, recomp_context* ctx) {
     // Refresh the per-thread snapshot once per engine update. This gives a
     // later native SIGSEGV/SIGBUS useful guest state even when no jalr failed.
     turok2_diag_capture(rdram, ctx, 0x00288004u, 0);
+    track_demo_playback(rdram);
     // One VI field per Update (gameplay and cinema). The following load at
     // 0x00288008 rebuilds gFrameIncrement from this value, and
     // turok2_patch_lock_increment replaces cinema's wall-clock catch-up with
@@ -2708,6 +2735,52 @@ extern "C" void turok2_patch_sky_layer_corners(uint8_t* rdram,
         }
     }
 
+    // The snapshot is the authored 4:3 frustum, so a wide window shows
+    // past its side corners. Widen the left/right corner pairs, then grow
+    // the whole fan around the eye; both are flat in XZ so the cloud
+    // texture (world XZ based) keeps its shape.
+    static const float sky_wide = env_scale_override("TUROK2_SKY_WIDE", 1.8f, 1.0f, 4.0f);
+    static const float sky_grow = env_scale_override("TUROK2_SKY_SCALE", 1.6f, 1.0f, 8.0f);
+    const CameraPoint authored[5] = {plane[0], plane[1], plane[2], plane[3], plane[4]};
+    expand_camera_pair(plane[1], plane[2], std::max(camera_cull_scale(), sky_wide));
+    expand_camera_pair(plane[3], plane[4], std::max(camera_cull_scale(), sky_wide));
+    for (int i = 1; i < 5; i++) {
+        plane[i].x = plane[0].x + (plane[i].x - plane[0].x) * sky_grow;
+        plane[i].z = plane[0].z + (plane[i].z - plane[0].z) * sky_grow;
+    }
+    // Texcoords are XZ packed as s16 at 16384 / 5120 per unit (s16 limit is
+    // 10240 units). Each triangle is shifted by whole 10240 wraps so its max
+    // lands in [0, 10240); its min then stays in range only while the span
+    // is under 10240. Past that the clouds smear into streaks, and since the
+    // wrap point moves with the eye it flickers in and out while turning.
+    // Pull the grown fan back toward the authored one until it fits.
+    constexpr float kSkyUvSpan = 10000.0f;
+    static const int kFan[4][3] = {{0, 1, 3}, {0, 3, 4}, {0, 4, 2}, {0, 2, 1}};
+    auto fan_span = [](const CameraPoint* pts) {
+        float worst = 0.0f;
+        for (const auto& tri : kFan) {
+            for (int a = 0; a < 3; a++) {
+                for (int b = a + 1; b < 3; b++) {
+                    worst = std::max(worst, std::fabs(pts[tri[a]].x - pts[tri[b]].x));
+                    worst = std::max(worst, std::fabs(pts[tri[a]].z - pts[tri[b]].z));
+                }
+            }
+        }
+        return worst;
+    };
+    const float grown_span = fan_span(plane);
+    if (grown_span > kSkyUvSpan) {
+        const float authored_span = fan_span(authored);
+        float t = 0.0f;
+        if (grown_span > authored_span + 1.0f) {
+            t = std::clamp((kSkyUvSpan - authored_span) / (grown_span - authored_span), 0.0f, 1.0f);
+        }
+        for (int i = 1; i < 5; i++) {
+            plane[i].x = authored[i].x + (plane[i].x - authored[i].x) * t;
+            plane[i].z = authored[i].z + (plane[i].z - authored[i].z) * t;
+        }
+    }
+
     float min_x = plane[1].x;
     float max_x = plane[1].x;
     float min_z = plane[1].z;
@@ -3198,6 +3271,9 @@ extern "C" void turok2_get_keyboard_movement(float* strafe, float* forward);
 extern "C" void turok2_get_weapon_keys(bool* previous, bool* next);
 
 extern "C" void turok2_patch_disable_lookspring(uint8_t* rdram, recomp_context* ctx) {
+    if (g_demo_playing.load(std::memory_order_relaxed)) {
+        return;
+    }
     const uint32_t opts_addr = static_cast<uint32_t>(ctx->r17);
     if (opts_addr >= 0x80000000u && opts_addr < 0x80800000u) {
         // This hook runs immediately after func_00246BC0 loads m_pOptions and
@@ -3207,11 +3283,20 @@ extern "C" void turok2_patch_disable_lookspring(uint8_t* rdram, recomp_context* 
 }
 
 extern "C" void turok2_patch_player_controls(uint8_t* rdram, recomp_context* ctx) {
+    // Attract demos restore the options they were recorded with and replay
+    // recorded input; forcing PC options or injecting keys would desync them.
+    if (g_demo_playing.load(std::memory_order_relaxed)) {
+        return;
+    }
     // 1. Permanently disable lookspring in player options ($s1 / ctx->r17)
     const uint32_t opts_addr = static_cast<uint32_t>(ctx->r17);
     if (opts_addr >= 0x80000000u && opts_addr < 0x80800000u) {
         // m_LookSpring is at offset 0x2D of CPlayerOptions
         MEM_B(0x2D, opts_addr) = 0;
+        // Auto aim (0x2E) off and weapon select (0x31) normal: the Options
+        // menu no longer offers either.
+        MEM_B(0x2E, opts_addr) = 0;
+        MEM_B(0x31, opts_addr) = 0;
     }
 
     // Read native keyboard movement accumulated by SDL on the main thread.
@@ -3269,6 +3354,9 @@ extern "C" void turok2_patch_player_controls(uint8_t* rdram, recomp_context* ctx
 }
 
 extern "C" void turok2_patch_direct_mouse_look(uint8_t* rdram, recomp_context* ctx) {
+    if (g_demo_playing.load(std::memory_order_relaxed)) {
+        return;
+    }
     float dx = 0.0f;
     float dy = 0.0f;
     bool captured = false;
