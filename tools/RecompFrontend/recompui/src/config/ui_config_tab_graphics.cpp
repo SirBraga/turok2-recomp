@@ -226,6 +226,10 @@ namespace recompui {
             return get_graphics_enum_value<EngineHz>(graphics::options::engine_hz);
         }
 
+        bool graphics::get_extended_view() {
+            return get_graphics_bool_value(graphics::options::extended_view);
+        }
+
         void graphics::update_msaa_supported(bool supported) {
             recomp::config::Config &config = get_graphics_config();
             if (!supported) {
@@ -422,6 +426,15 @@ namespace recompui {
                 "Field of View",
                 "Scales gameplay FOV before the projection matrix. 1.00 is the original vertical FOV. Cinema paths are not scaled. Weapon/HUD on-screen projection is not scaled.",
                 1.0, 1.5, 0.05, 2, false, 1.0
+            );
+
+            config.add_bool_option(
+                graphics::options::extended_view,
+                "Distância de visão ampliada",
+                "Empurra a névoa e o limite de desenho para mais longe nas fases. "
+                "<recomp-color primary>Experimental:</recomp-color> o jogo só carrega o mundo perto do jogador, "
+                "então ao longe podem aparecer buracos ou partes surgindo.",
+                false
             );
 
             return config;

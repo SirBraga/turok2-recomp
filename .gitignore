@@ -67,3 +67,6 @@ tools/angrylion-ab/screenshots/
 .idea/
 tools/turok2-decomp-ref/
 projects/turok2-decomp/assets/launcher-art.png
+projects/turok2-decomp/assets/title-art.png
+projects/turok2-decomp/assets/menu-art.rgba
+projects/turok2-decomp/assets/menu-sub-art.rgba

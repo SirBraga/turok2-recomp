@@ -166,6 +166,16 @@ static float camera_fov_scale() {
 // Only the 996 wrap-cap stays. TUROK2_FOG_PUSH=1 restores the old push.
 static constexpr float kFogDistanceScale = 2.0f;
 
+// Graphics → "Distância de visão ampliada" (off by default). Far clip 1.5×
+// and the fog pushed by kFogDistanceScale. Streaming still loads only the
+// authored range, which is why this stays opt-in.
+static std::atomic<int> g_extended_view{0};
+static constexpr float kExtendedFarScale = 1.5f;
+
+extern "C" void turok2_set_extended_view(int enabled) {
+    g_extended_view.store(enabled != 0 ? 1 : 0, std::memory_order_relaxed);
+}
+
 static float load_f32(uint8_t* rdram, int32_t addr) {
     const uint32_t bits = static_cast<uint32_t>(MEM_W(addr, 0));
     float value = 0.0f;
@@ -1655,6 +1665,21 @@ extern "C" void turok2_patch_gameplay_camera(uint8_t* rdram, recomp_context* ctx
         }
     }
 
+    if (g_extended_view.load(std::memory_order_relaxed) != 0) {
+        float far_clip = load_f32(rdram, static_cast<int32_t>(camera + 0x510u));
+        if (std::isfinite(far_clip) && far_clip > 0.0f) {
+            store_f32(rdram, static_cast<int32_t>(camera + 0x510u), far_clip * kExtendedFarScale);
+        }
+        CHECK_FR(ctx, 24);
+        if (std::isfinite(ctx->f24.fl)) {
+            ctx->f24.fl *= kExtendedFarScale;
+        }
+        CHECK_FR(ctx, 21);
+        if (std::isfinite(ctx->f21.fl)) {
+            ctx->f21.fl *= kExtendedFarScale;
+        }
+    }
+
     // m_FogStart (+0x524) is a packed int (low 16 = gSPFogPosition min).
     // Scaled in turok2_patch_fog_position when the DL is built.
 }
@@ -2848,7 +2873,7 @@ extern "C" void turok2_patch_fog_position(uint8_t* rdram, recomp_context* ctx) {
     }
     const uint32_t authored = min;
     static const bool push_fog = env_flag_on("TUROK2_FOG_PUSH");
-    if (push_fog && min < 900u) {
+    if ((push_fog || g_extended_view.load(std::memory_order_relaxed) != 0) && min < 900u) {
         const float remaining = (1000.0f - static_cast<float>(min)) / kFogDistanceScale;
         float pushed = 1000.0f - remaining;
         if (pushed < static_cast<float>(min)) {
@@ -3365,12 +3390,32 @@ extern "C" void turok2_patch_direct_mouse_look(uint8_t* rdram, recomp_context* c
     // Direct mouse can slam tens of degrees in one 120 Hz Update. The N64
     // stick curve never did that, and the constructed eye / near plane then
     // sits inside the stair riser or ceiling for a frame. Cap is per Update,
-    // not per second: leftover frames still add up to a fast look.
+    // not per second. What the cap holds back is carried to the next Updates
+    // instead of dropped, so a fast flick still turns exactly as far as the
+    // hand moved (1:1 aim). The carry is cleared when look is not captured.
+    static float carry_x = 0.0f;
+    static float carry_y = 0.0f;
+    if (!captured) {
+        carry_x = 0.0f;
+        carry_y = 0.0f;
+    } else if (std::isfinite(dx) && std::isfinite(dy)) {
+        dx += carry_x;
+        dy += carry_y;
+        carry_x = 0.0f;
+        carry_y = 0.0f;
+    }
     static const bool no_look_cap = env_flag_on("TUROK2_NO_LOOK_CAP");
     if (!no_look_cap) {
         const float cap = env_scale_override("TUROK2_LOOK_CAP", 0.10f, 0.02f, 0.50f);
-        dx = std::clamp(dx, -cap, cap);
-        dy = std::clamp(dy, -cap, cap);
+        const float cx = std::clamp(dx, -cap, cap);
+        const float cy = std::clamp(dy, -cap, cap);
+        if (captured && std::isfinite(dx) && std::isfinite(dy)) {
+            constexpr float max_carry = 1.5f;
+            carry_x = std::clamp(dx - cx, -max_carry, max_carry);
+            carry_y = std::clamp(dy - cy, -max_carry, max_carry);
+        }
+        dx = cx;
+        dy = cy;
     }
 
     // At 0x0024F154 func_0024EF70 has finished the authored analog path. s1 is
@@ -3472,6 +3517,9 @@ extern "C" void turok2_patch_direct_mouse_look(uint8_t* rdram, recomp_context* c
 // step. A shared skip-copy leftover would pulse 1↔4 and flicker.
 // TUROK2_NO_LASTPOS_HOLD=1 restores the raw unique-rate copy.
 extern "C" void turok2_patch_lastpos_hold(uint8_t* rdram, recomp_context* ctx) {
+    // lastPos is also the streak start Draw uses (CParticle.c Effect
+    // startPos @ 0x144): a Shredder shot is a streak from lastPos to pos,
+    // so it must span one authored 30 Hz step or the shot shrinks to a dot.
     static const bool disabled = env_flag_on("TUROK2_NO_LASTPOS_HOLD");
     if (disabled || preserve_authored_cadence()) {
         return;

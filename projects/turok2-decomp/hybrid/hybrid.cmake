@@ -20,18 +20,25 @@ set(TUROK2_HYBRID_OVERRIDES
     0041C718 # OptionsMenu_WeaponSelectText: hide, force norm
     0028917C # EngineMode00_PakCheck_Retrace: finish the boot Controller Pak check at once
     00289258 # EngineMode00_PakCheck_Draw: no "controller pak found" text
-    00235FF4 # Swoosh_TakeNode: new trail points at the authored rate, not per Update
+    002333C0 # Swoosh_NewNode: points committed at the authored rate, the tail follows every frame
     00233BD4 # Swoosh_Update: fade tail and detach counter on the authored clock
     002323E0 # CParticle_FireUpdateEvent: child spawns, sounds and events at the authored rate
-    00232934 # CParticle_SpawnAlongPath: projectile trail copies once per authored step
+    00232934 # CParticle_SpawnAlongPath: trail copies every Update, authored copies per second
     00284EB8 # Controller_ProcessInput: double-tap, hold and repeat timers at the authored 60 Hz VI
+    00285E60 # EngineMode07_Title_Draw: tells the frontend the title is up for the wide title art
     0024C648 # CPlayer_DrawHud: corner HUD pieces anchored to the wide screen edges
     00247438 # CPlayer_DrawScope: kept centred inside the HUD pass
     0024A86C # CPlayer_DrawTargetMarkers: kept centred inside the HUD pass
     0024B3E4 # CBarrel_DrawRing: weapon wheel kept centred
     00254D5C # CBarrel_DrawEight: weapon wheel kept centred
+    00289758 # EngineMode08_MainMenu_Draw: marks the main menu for the local menu art
+    0024CF58 # CPlayer_UpdateOrbitCamera: orbit turn and zoom at the authored rate
+    002862A4 # Credits_Update: credits roll at the authored rate
+    004143DC # MenuItem_DrawImage: skip the title menu backdrop under the menu art
+    002800A0 # CCameraPool_AdvanceText: draws the menu art between the scene and the menus
     004156FC # Menu_Draw: collect item rectangles for the mouse
     0041531C # Menu_Update: mouse hover moves the cursor, click confirms
+    0027874C # COnScreen__DrawText: TUROK2_FONT_SHEET draws every glyph for the HD font capture
     00416168 # MenuItem_DrawText: record each selectable item's rectangle
     00416644 # MenuPool_OpenMenu: confirm the Rumble Pak notice instead of showing it
 )

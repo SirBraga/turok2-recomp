@@ -73,6 +73,7 @@ namespace recompui {
                 inline const std::string far_scale = "far_scale";
                 inline const std::string fog_scale = "fog_scale";
                 inline const std::string engine_hz = "engine_hz";
+                inline const std::string extended_view = "extended_view";
             }
 
             enum class TextureFiltering {
@@ -102,6 +103,7 @@ namespace recompui {
             double get_far_scale();
             double get_fog_scale();
             EngineHz get_engine_hz();
+            bool get_extended_view();
     
             void update_msaa_supported(bool supported);
             void update_refresh_rate(uint32_t refresh_rate);

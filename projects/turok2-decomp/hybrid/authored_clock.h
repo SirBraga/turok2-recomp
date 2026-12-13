@@ -3,7 +3,7 @@
 
 #include "n64mem.h"
 
-#define AUTHORED_CLOCK_SLOTS 256
+#define AUTHORED_CLOCK_SLOTS 1024
 
 typedef struct AuthoredClockSlot {
     n64ptr key;

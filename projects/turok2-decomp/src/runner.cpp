@@ -82,6 +82,7 @@ void turok2_on_init(uint8_t*, recomp_context*);
 void turok2_on_thread_create(uint8_t*, recomp_context*);
 void register_turok2_sections();
 extern "C" void turok2_set_camera_scales(float fov_scale);
+extern "C" void turok2_set_extended_view(int enabled);
 extern "C" void turok2_set_engine_hz(int mode);
 #include "menu_mouse.h"
 extern RspUcodeFunc aspMain;
@@ -202,15 +203,16 @@ void register_turok2_default_keyboard() {
     using recompinput::InputField;
 
     recompinput::set_default_mapping_for_keyboard(
-        GameInput::A, {InputField::keyboard(SDL_SCANCODE_TAB)});
+        GameInput::A, {InputField::keyboard(SDL_SCANCODE_Q),
+                       InputField::keyboard(SDL_SCANCODE_TAB)});
     recompinput::set_default_mapping_for_keyboard(
-        GameInput::B, {InputField::keyboard(SDL_SCANCODE_LCTRL),
+        GameInput::B, {InputField::keyboard(SDL_SCANCODE_E),
                        InputField::mouse(SDL_BUTTON_MIDDLE)});
     recompinput::set_default_mapping_for_keyboard(
         GameInput::Z, {InputField::mouse(SDL_BUTTON_LEFT)});
     recompinput::set_default_mapping_for_keyboard(
-        GameInput::L, {InputField::mouse(SDL_BUTTON_RIGHT),
-                       InputField::keyboard(SDL_SCANCODE_R)});
+        GameInput::L, {InputField::keyboard(SDL_SCANCODE_M),
+                       InputField::mouse(SDL_BUTTON_RIGHT)});
     recompinput::set_default_mapping_for_keyboard(
         GameInput::R, {InputField::keyboard(SDL_SCANCODE_SPACE)});
     recompinput::set_default_mapping_for_keyboard(
@@ -230,7 +232,8 @@ void register_turok2_default_keyboard() {
     recompinput::set_default_mapping_for_keyboard(
         GameInput::DPAD_UP, {InputField::keyboard(SDL_SCANCODE_UP)});
     recompinput::set_default_mapping_for_keyboard(
-        GameInput::DPAD_DOWN, {InputField::keyboard(SDL_SCANCODE_DOWN)});
+        GameInput::DPAD_DOWN, {InputField::keyboard(SDL_SCANCODE_DOWN),
+                               InputField::keyboard(SDL_SCANCODE_LCTRL)});
     recompinput::set_default_mapping_for_keyboard(
         GameInput::X_AXIS_NEG, {InputField::keyboard(SDL_SCANCODE_A)});
     recompinput::set_default_mapping_for_keyboard(
@@ -268,42 +271,92 @@ void register_turok2_default_keyboard() {
 
 void register_turok2_game_inputs() {
     using recompinput::GameInput;
-    recompui::config::controls::add_game_input(
-        "Frente", "Andar para frente.", GameInput::Y_AXIS_POS, true);
-    recompui::config::controls::add_game_input(
-        "Tras", "Andar para tras.", GameInput::Y_AXIS_NEG, true);
-    recompui::config::controls::add_game_input(
-        "Esquerda", "Strafe para a esquerda.", GameInput::X_AXIS_NEG, true);
-    recompui::config::controls::add_game_input(
-        "Direita", "Strafe para a direita.", GameInput::X_AXIS_POS, true);
-    recompui::config::controls::add_game_input(
-        "Pular", "Pulo (botao R do N64).", GameInput::R, true);
-    recompui::config::controls::add_game_input(
-        "Atirar", "Tiro / golpe. Clique no slot e aperte o botao do mouse.", GameInput::Z, true);
-    recompui::config::controls::add_game_input(
-        "Mira", "Mira / scope (botao L do N64).", GameInput::L, true);
-    recompui::config::controls::add_game_input(
-        "Agachar", "Agachar (botao B do N64).", GameInput::B, true);
-    recompui::config::controls::add_game_input(
-        "Arma", "Ciclo de arma / confirmar no menu nativo (botao A).", GameInput::A, true);
-    recompui::config::controls::add_game_input(
-        "Pause", "Pause / Start.", GameInput::START, true);
-    recompui::config::controls::add_game_input(
-        "Item cima", "C-Up: item / camera classica.", GameInput::C_UP, true);
-    recompui::config::controls::add_game_input(
-        "Item baixo", "C-Down: item / camera classica.", GameInput::C_DOWN, true);
-    recompui::config::controls::add_game_input(
-        "Item esquerda", "C-Left: item / camera classica.", GameInput::C_LEFT, true);
-    recompui::config::controls::add_game_input(
-        "Item direita", "C-Right: item / camera classica.", GameInput::C_RIGHT, true);
-    recompui::config::controls::add_game_input(
-        "D-Pad cima", "D-pad cima.", GameInput::DPAD_UP, true);
-    recompui::config::controls::add_game_input(
-        "D-Pad baixo", "D-pad baixo.", GameInput::DPAD_DOWN, true);
-    recompui::config::controls::add_game_input(
-        "D-Pad esquerda", "D-pad esquerda.", GameInput::DPAD_LEFT, true);
-    recompui::config::controls::add_game_input(
-        "D-Pad direita", "D-pad direita.", GameInput::DPAD_RIGHT, true);
+    struct Entry {
+        const char* name;
+        const char* description;
+        GameInput input;
+    };
+    static const Entry entries[] = {
+        {"Andar para frente", "Anda para frente.", GameInput::Y_AXIS_POS},
+        {"Andar para tras", "Anda para tras.", GameInput::Y_AXIS_NEG},
+        {"Passo para a esquerda", "Anda de lado para a esquerda.", GameInput::X_AXIS_NEG},
+        {"Passo para a direita", "Anda de lado para a direita.", GameInput::X_AXIS_POS},
+        {"Atirar", "Atira ou golpeia com a arma atual.", GameInput::Z},
+        {"Pular / subir", "Pula. Segurando, sobe escadas e nada para cima.", GameInput::R},
+        {"Arma anterior", "Volta para a arma anterior. Nos menus do jogo confirma.", GameInput::A},
+        {"Proxima arma", "Avanca para a proxima arma. Nos menus do jogo volta.", GameInput::B},
+        {"Trocar municao", "Alterna o tipo de municao da arma atual.", GameInput::DPAD_UP},
+        {"Agachar", "Liga ou desliga o agachamento.", GameInput::DPAD_DOWN},
+        {"Arma alternativa", "Troca para a versao alternativa da arma (ex.: Pistola e Mag 60).", GameInput::DPAD_LEFT},
+        {"Zoom da mira", "Liga ou desliga a mira com zoom nas armas que tem luneta.", GameInput::DPAD_RIGHT},
+        {"Mapa", "Botao L do N64: mapa.", GameInput::L},
+        {"Pausar", "Abre o menu de pausa.", GameInput::START},
+        {"Frente (botao C)", "C-cima do N64: anda para frente.", GameInput::C_UP},
+        {"Tras (botao C)", "C-baixo do N64: anda para tras.", GameInput::C_DOWN},
+        {"Esquerda (botao C)", "C-esquerda do N64: passo lateral para a esquerda.", GameInput::C_LEFT},
+        {"Direita (botao C)", "C-direita do N64: passo lateral para a direita.", GameInput::C_RIGHT},
+    };
+    for (const Entry& entry : entries) {
+        recompui::config::controls::add_game_input(entry.name, entry.description, entry.input, true);
+    }
+}
+
+static bool keyboard_key_bound(int profile, SDL_Scancode key) {
+    for (size_t i = 0; i < static_cast<size_t>(recompinput::GameInput::COUNT); i++) {
+        for (size_t slot = 0; slot < recompinput::num_bindings_per_input; slot++) {
+            const recompinput::InputField& field = recompinput::profiles::get_input_binding(
+                profile, static_cast<recompinput::GameInput>(i), slot);
+            if (field == recompinput::InputField::keyboard(key)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool put_key_first(int profile, recompinput::GameInput input, SDL_Scancode key) {
+    if (keyboard_key_bound(profile, key)) {
+        return false;
+    }
+    const recompinput::InputField first = recompinput::profiles::get_input_binding(profile, input, 0);
+    if (!first.is_empty()) {
+        recompinput::profiles::set_input_binding(profile, input, 1, first);
+    }
+    recompinput::profiles::set_input_binding(profile, input, 0, recompinput::InputField::keyboard(key));
+    return true;
+}
+
+void turok2_migrate_weapon_keys() {
+    const std::filesystem::path marker = recomp::get_config_path() / "controls_weapon_keys.v2";
+    if (std::filesystem::exists(marker)) {
+        return;
+    }
+    const int kb = recompinput::profiles::get_sp_keyboard_profile_index();
+    bool changed = false;
+    const recompinput::InputField ctrl = recompinput::InputField::keyboard(SDL_SCANCODE_LCTRL);
+    if (recompinput::profiles::get_input_binding(kb, recompinput::GameInput::B, 0) == ctrl) {
+        recompinput::profiles::set_input_binding(kb, recompinput::GameInput::B, 0, recompinput::InputField{});
+        if (recompinput::profiles::get_input_binding(kb, recompinput::GameInput::DPAD_DOWN, 1).is_empty()) {
+            recompinput::profiles::set_input_binding(kb, recompinput::GameInput::DPAD_DOWN, 1, ctrl);
+        }
+        changed = true;
+    }
+    for (size_t slot = 0; slot < recompinput::num_bindings_per_input; slot++) {
+        if (recompinput::profiles::get_input_binding(kb, recompinput::GameInput::L, slot) ==
+            recompinput::InputField::keyboard(SDL_SCANCODE_R)) {
+            recompinput::profiles::set_input_binding(kb, recompinput::GameInput::L, slot,
+                recompinput::InputField{});
+            changed = true;
+        }
+    }
+    changed |= put_key_first(kb, recompinput::GameInput::A, SDL_SCANCODE_Q);
+    changed |= put_key_first(kb, recompinput::GameInput::B, SDL_SCANCODE_E);
+    if (changed) {
+        recompinput::profiles::save_controls_config(
+            recomp::get_config_path() / (recompui::config::controls::id + ".json"));
+        std::fprintf(stderr, "[ui] Q/E agora sao Arma anterior/Proxima arma no perfil\n");
+    }
+    std::ofstream(marker) << "1\n";
 }
 
 static bool keyboard_binding_empty(recompinput::GameInput input) {
@@ -339,6 +392,7 @@ SDL_Window* window = nullptr;
 std::vector<recomp::GameEntry> supported_games;
 
 namespace {
+void update_title_art(bool menu_open);
 #if defined(__APPLE__)
 SDL_MetalView metal_view = nullptr;
 #endif
@@ -703,6 +757,7 @@ static void push_camera_scales_from_menu() {
             static_cast<float>(recompui::config::graphics::get_fov_scale()));
         turok2_set_engine_hz(
             static_cast<int>(recompui::config::graphics::get_engine_hz()));
+        turok2_set_extended_view(recompui::config::graphics::get_extended_view() ? 1 : 0);
     } catch (const std::exception&) {
     }
 }
@@ -740,6 +795,7 @@ void update_gfx(void*) {
             set_mouse_grabbed(true);
         }
     }
+    update_title_art(menu_open);
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
         // Official bind + RmlUi queue. This port owns SDL_PollEvent, so the
@@ -1141,15 +1197,6 @@ void sample_input() {
     float stick_x = 0.0f;
     float stick_y = 0.0f;
 
-    const Uint8* keys = SDL_GetKeyboardState(nullptr);
-    if (keys != nullptr) {
-        g_weapon_previous.store(keys[SDL_SCANCODE_Q] != 0, std::memory_order_relaxed);
-        g_weapon_next.store(keys[SDL_SCANCODE_E] != 0, std::memory_order_relaxed);
-    } else {
-        g_weapon_previous.store(false, std::memory_order_relaxed);
-        g_weapon_next.store(false, std::memory_order_relaxed);
-    }
-
     recompinput::poll_inputs();
 
     bool analog_look = false;
@@ -1481,6 +1528,150 @@ void message_box(const char* message) {
     std::fprintf(stderr, "Turok2Recompiled: %s\n", message);
 }
 
+// Optional local wide title art (assets/title-art.png, never shipped). It
+// covers the game's 4:3 title picture with an opaque black layer while
+// EngineMode07_Title_Draw runs; only the picture follows the game's fade, so
+// the original never shows through.
+struct TitleArt {
+    recompui::ContextId context = recompui::ContextId::null();
+    recompui::Element* frame = nullptr;
+    float aspect = 0.0f;
+    float window_aspect = 0.0f;
+    float opacity = -1.0f;
+    bool shown = false;
+};
+
+static TitleArt g_title_art;
+
+static bool read_png_size(const std::vector<char>& bytes, uint32_t& width, uint32_t& height) {
+    if (bytes.size() < 24) {
+        return false;
+    }
+    auto be32 = [&](size_t at) {
+        return (uint32_t(uint8_t(bytes[at])) << 24) | (uint32_t(uint8_t(bytes[at + 1])) << 16) |
+               (uint32_t(uint8_t(bytes[at + 2])) << 8) | uint32_t(uint8_t(bytes[at + 3]));
+    };
+    width = be32(16);
+    height = be32(20);
+    return width > 0 && height > 0;
+}
+
+// Contain-fit: show the whole picture, centred, with black bars on the
+// sides that are left over. The context must be open.
+static void fit_title_frame(float window_aspect) {
+    g_title_art.window_aspect = window_aspect;
+    float width = 100.0f;
+    float height = 100.0f;
+    if (g_title_art.aspect > window_aspect) {
+        height = 100.0f * window_aspect / g_title_art.aspect;
+    } else {
+        width = 100.0f * g_title_art.aspect / window_aspect;
+    }
+    g_title_art.frame->set_width(width, recompui::Unit::Percent);
+    g_title_art.frame->set_height(height, recompui::Unit::Percent);
+    g_title_art.frame->set_left(-(width - 100.0f) * 0.5f, recompui::Unit::Percent);
+    g_title_art.frame->set_top(-(height - 100.0f) * 0.5f, recompui::Unit::Percent);
+}
+
+static void create_title_art(float window_aspect) {
+    static constexpr const char* kTitleSrc = "turok2-title-art";
+    const std::filesystem::path file = recompui::file::get_asset_path("title-art.png");
+    std::ifstream stream(file, std::ios::binary);
+    if (!stream) {
+        return;
+    }
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    uint32_t width = 0;
+    uint32_t height = 0;
+    if (!read_png_size(bytes, width, height)) {
+        return;
+    }
+    recompui::queue_image_from_bytes_file(kTitleSrc, bytes);
+
+    recompui::ContextId context = recompui::create_context();
+    context.open();
+    context.set_captures_input(false);
+    context.set_captures_mouse(false);
+    recompui::Element* root = context.create_element<recompui::Element>(context.get_root_element());
+    root->set_position(recompui::Position::Absolute);
+    root->set_top(0);
+    root->set_left(0);
+    root->set_right(0);
+    root->set_bottom(0);
+    root->set_overflow(recompui::Overflow::Hidden);
+    root->set_background_color(recompui::Color{0, 0, 0, 255});
+    recompui::Element* frame = context.create_element<recompui::Element>(root);
+    frame->set_position(recompui::Position::Absolute);
+    frame->set_opacity(0.0f);
+    recompui::Image* image = context.create_element<recompui::Image>(frame, kTitleSrc);
+    image->set_position(recompui::Position::Absolute);
+    image->set_top(0);
+    image->set_left(0);
+    image->set_width(100.0f, recompui::Unit::Percent);
+    image->set_height(100.0f, recompui::Unit::Percent);
+
+    g_title_art.context = context;
+    g_title_art.frame = frame;
+    g_title_art.aspect = float(width) / float(height);
+    fit_title_frame(window_aspect);
+    context.close();
+}
+
+void update_title_art(bool menu_open) {
+    static bool menu_art_path_set = false;
+    if (!menu_art_path_set) {
+        menu_art_path_set = true;
+        turok2_set_menu_art_path(recompui::file::get_asset_path("menu-art.rgba").string().c_str());
+    }
+    if (window != nullptr) {
+        int aspect_width = 0;
+        int aspect_height = 0;
+        SDL_GetWindowSize(window, &aspect_width, &aspect_height);
+        if (aspect_width > 0 && aspect_height > 0) {
+            turok2_set_window_aspect(float(aspect_width) / float(aspect_height));
+        }
+    }
+    const bool want = turok2_title_recently_drawn() && !menu_open && window != nullptr;
+    float window_aspect = g_title_art.window_aspect;
+    if (want) {
+        int window_width = 0;
+        int window_height = 0;
+        SDL_GetWindowSize(window, &window_width, &window_height);
+        if (window_width > 0 && window_height > 0) {
+            window_aspect = float(window_width) / float(window_height);
+        }
+    }
+    static bool tried = false;
+    if (want && !tried && window_aspect > 0.0f) {
+        tried = true;
+        create_title_art(window_aspect);
+    }
+    if (g_title_art.context == recompui::ContextId::null()) {
+        return;
+    }
+    if (want) {
+        const float opacity = std::clamp(turok2_title_fade(), 0.0f, 1.0f);
+        const bool refit = window_aspect > 0.0f && window_aspect != g_title_art.window_aspect;
+        if (refit || std::abs(opacity - g_title_art.opacity) > 0.004f) {
+            g_title_art.context.open();
+            if (refit) {
+                fit_title_frame(window_aspect);
+            }
+            g_title_art.frame->set_opacity(opacity);
+            g_title_art.context.close();
+            g_title_art.opacity = opacity;
+        }
+        if (!g_title_art.shown) {
+            recompui::show_context(g_title_art.context, "");
+            g_title_art.shown = true;
+        }
+    } else if (g_title_art.shown) {
+        recompui::hide_context(g_title_art.context);
+        g_title_art.shown = false;
+        g_title_art.opacity = -1.0f;
+    }
+}
+
 static void add_launcher_art(recompui::ContextId& context, recompui::Element* background) {
     static constexpr const char* kArtSrc = "turok2-launcher-art";
     static constexpr int kFadeSteps = 24;
@@ -1669,6 +1860,7 @@ int main(int argc, char** argv) {
     recompui::config::create_mods_tab("Mods");
     recompui::config::finalize();
     turok2_repair_hollow_keyboard_profile();
+    turok2_migrate_weapon_keys();
     recompui::register_present_overlay(&turok2_debug_present);
 
     open_first_game_controller();

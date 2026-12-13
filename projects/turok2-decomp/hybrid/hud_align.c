@@ -1,8 +1,9 @@
-﻿#include <stdio.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "n64mem.h"
+#include "menu_mouse.h"
 
 enum {
     GDLIST = 0x800D8E24,
@@ -100,9 +101,6 @@ static int wide_scissor_enabled(void) {
     return cached;
 }
 
-
-
-
 static int push_disable(GfxBuffer* out) {
     return push(out, (RT64_HOOK_OPCODE << 24) | RT64_HOOK_MAGIC, (uint32_t)RT64_HOOK_OP_DISABLE << 28);
 }
@@ -156,10 +154,10 @@ static uint32_t rect_origin(int left, int top, int right, int bottom, int width,
     if (!near_edge_y) {
         return ORIGIN_NONE;
     }
-    if (cx < (width * 3) / 10) {
+    if (cx < (width * 2) / 5) {
         return ORIGIN_LEFT;
     }
-    if (cx > (width * 7) / 10) {
+    if (cx > (width * 3) / 5) {
         return ORIGIN_RIGHT;
     }
     return ORIGIN_NONE;
@@ -191,12 +189,67 @@ static size_t command_words(uint32_t op) {
     return (op == OP_TEXRECT || op == OP_TEXRECT_FLIP) ? TEXRECT_WORDS : 1;
 }
 
+// Wheel icons are several tile rects scaled down. Each rect corner is rounded
+// to a quarter N64 pixel on its own, which opens a one screen pixel gap
+// between tiles at high resolution. Growing the lower right corner by one
+// quarter pixel closes it; the extra texel is the clamped edge texel.
+static uint32_t seal_tile_seam(uint32_t w0) {
+    const uint32_t lrx = (w0 >> 12) & 0xFFF;
+    const uint32_t lry = w0 & 0xFFF;
+    const uint32_t grown_x = lrx < 0xFFF ? lrx + 1 : lrx;
+    const uint32_t grown_y = lry < 0xFFF ? lry + 1 : lry;
+    return (w0 & 0xFF000000u) | (grown_x << 12) | grown_y;
+}
+
 static int g_rects;
 static int g_aligned;
+
+// TUROK2_HUD_SPRITE_LOG=1 prints each HUD texture rectangle once with the
+// texture images loaded for it, so the sprite tiles can be laid back out.
+static void log_sprites(const Gfx64* in, size_t count) {
+    static int enabled = -1;
+    static uint32_t seen[1 << 16];
+    static int seen_count;
+    if (enabled < 0) {
+        enabled = getenv("TUROK2_HUD_SPRITE_LOG") != NULL;
+    }
+    if (!enabled) {
+        return;
+    }
+    uint32_t images[2] = { 0, 0 };
+    uint32_t formats[2] = { 0, 0 };
+    for (size_t i = 0; i < count; i++) {
+        const uint32_t op = in[i].w0 >> 24;
+        if (op == 0xFD) {
+            images[0] = images[1];
+            formats[0] = formats[1];
+            images[1] = in[i].w1;
+            formats[1] = in[i].w0;
+        } else if ((op == OP_TEXRECT || op == OP_TEXRECT_FLIP) && i + 2 < count) {
+            const uint32_t key = images[1] * 31u + (in[i].w1 & 0xFFFFFF);
+            const uint32_t probe_key = key ? key : 1u;
+            uint32_t slot = (probe_key * 2654435761u) >> 16;
+            while (seen[slot] != 0 && seen[slot] != probe_key) {
+                slot = (slot + 1) & 0xFFFF;
+            }
+            if (seen[slot] == probe_key || seen_count >= 60000) {
+                continue;
+            }
+            seen[slot] = probe_key;
+            seen_count++;
+            fprintf(stderr, "[hud:sprite] img=%08X fmt=%08X img0=%08X fmt0=%08X rect=%d,%d-%d,%d st=%08X d=%08X\n",
+                    images[1], formats[1], images[0], formats[0],
+                    (int)((in[i].w1 >> 12) & 0xFFF), (int)(in[i].w1 & 0xFFF),
+                    (int)((in[i].w0 >> 12) & 0xFFF), (int)(in[i].w0 & 0xFFF),
+                    in[i + 1].w1, in[i + 2].w1);
+        }
+    }
+}
 
 static int realign(const Gfx64* in, size_t count, n64ptr start, GfxBuffer* out, int width, int height,
                    RectClassifier classify) {
     uint32_t current = ORIGIN_NONE;
+    log_sprites(in, count);
     g_rects = 0;
     g_aligned = 0;
     if (!push_enable(out) ||
@@ -226,8 +279,12 @@ static int realign(const Gfx64* in, size_t count, n64ptr start, GfxBuffer* out, 
                 current = origin;
             }
         }
+        uint32_t first_w0 = in[i].w0;
+        if ((op == OP_TEXRECT || op == OP_TEXRECT_FLIP) && range_at(start + (n64ptr)(i * 8)) != NULL) {
+            first_w0 = seal_tile_seam(first_w0);
+        }
         for (size_t w = 0; w < words; w++) {
-            if (!push(out, in[i + w].w0, in[i + w].w1)) {
+            if (!push(out, w == 0 ? first_w0 : in[i + w].w0, in[i + w].w1)) {
                 return 0;
             }
         }
@@ -306,6 +363,20 @@ static void draw_hud_aligned(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+// While the title picture is up the frontend covers it with the local wide
+// title art (assets/title-art.png), if one is installed.
+void func_00285E60_recomp(uint8_t* rdram, recomp_context* ctx);
+
+// GameSettings.fade: 1 fully visible, 0 black, negative while switching.
+#define TITLE_FADE 0x8011AC94
+
+static void draw_title_marked(uint8_t* rdram, recomp_context* ctx) {
+    func_00285E60_recomp(rdram, ctx);
+    union { uint32_t u; float f; } fade;
+    fade.u = n64_load_u32(rdram, TITLE_FADE);
+    turok2_title_mark_drawn(fade.f);
+}
+
 void func_00247438_recomp(uint8_t* rdram, recomp_context* ctx);
 void func_0024A86C_recomp(uint8_t* rdram, recomp_context* ctx);
 void func_0024B3E4_recomp(uint8_t* rdram, recomp_context* ctx);
@@ -328,6 +399,7 @@ static void draw_wheel_eight(uint8_t* rdram, recomp_context* ctx) {
 }
 
 HYBRID_REPLACE(0024C648, draw_hud_aligned)
+HYBRID_REPLACE(00285E60, draw_title_marked)
 HYBRID_REPLACE(00247438, draw_scope)
 HYBRID_REPLACE(0024A86C, draw_target_markers)
 HYBRID_REPLACE(0024B3E4, draw_wheel_ring)

@@ -502,7 +502,27 @@ uint16_t turok2_debug_extra_buttons() {
     return buttons;
 }
 
+// TUROK2_BASE_WEAPONS=1 drops every owned upgrade whose base weapon is also
+// owned, so the weapon wheel shows the base icons (pistol, shotgun,
+// tranquilizer) for texture capture.
+static void hide_weapon_upgrades(uint8_t* rdram) {
+    static const bool enabled = std::getenv("TUROK2_BASE_WEAPONS") != nullptr;
+    if (!enabled) {
+        return;
+    }
+    const uint32_t player = MEM_W(static_cast<int32_t>(0x80119890u), 0);
+    if ((player & 0xFF000000u) != 0x80000000u) {
+        return;
+    }
+    const uint32_t owned = player + 0x520u + 0x452u;
+    for (int base = 0; base < 10; base += 2) {
+        MEM_B(static_cast<int32_t>(owned + base), 0) = 1;
+        MEM_B(static_cast<int32_t>(owned + base + 1), 0) = 0;
+    }
+}
+
 void turok2_debug_tick(uint8_t* rdram, int cinema) {
+    hide_weapon_upgrades(rdram);
     g_cinema.store(cinema, std::memory_order_relaxed);
     const uint32_t updates = g_updates.fetch_add(1, std::memory_order_relaxed) + 1;
 

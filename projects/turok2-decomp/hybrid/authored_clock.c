@@ -1,13 +1,35 @@
 #include "authored_clock.h"
 
+enum { PROBE = 16, STALE_GENS = 8 };
+
+static void claim(AuthoredClockSlot* slot, n64ptr key) {
+    slot->key = key;
+    slot->gen = 0;
+    slot->credit = 1.0f;
+    slot->tick = 0;
+}
+
+/* Linear probing, so objects that share a hash bucket keep their own credit instead of
+ * resetting each other every update (a reset slot ticks at once). */
 static AuthoredClockSlot* slot_for(AuthoredClock* clock, n64ptr key) {
-    AuthoredClockSlot* slot = &clock->slots[(key >> 2) % AUTHORED_CLOCK_SLOTS];
-    if (slot->key != key) {
-        slot->key = key;
-        slot->gen = 0;
-        slot->credit = 1.0f;
-        slot->tick = 0;
+    const uint32_t now = turok2_update_gen();
+    const uint32_t start = (uint32_t)(key >> 2) * 2654435761u;
+    AuthoredClockSlot* free_slot = NULL;
+    AuthoredClockSlot* oldest = NULL;
+    for (uint32_t n = 0; n < PROBE; n++) {
+        AuthoredClockSlot* slot = &clock->slots[(start + n) % AUTHORED_CLOCK_SLOTS];
+        if (slot->key == key) {
+            return slot;
+        }
+        if (free_slot == NULL && (slot->key == 0 || now - slot->gen > STALE_GENS)) {
+            free_slot = slot;
+        }
+        if (oldest == NULL || (now - slot->gen) > (now - oldest->gen)) {
+            oldest = slot;
+        }
     }
+    AuthoredClockSlot* slot = free_slot != NULL ? free_slot : oldest;
+    claim(slot, key);
     return slot;
 }
 

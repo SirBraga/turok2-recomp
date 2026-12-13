@@ -262,6 +262,18 @@ if(TUROK2_BUILD_APP)
                 "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/assets/launcher-art.png"
                 "-DDST=$<TARGET_FILE_DIR:Turok2Recompiled>/assets/launcher-art.png"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_if_exists.cmake"
+        COMMAND ${CMAKE_COMMAND}
+                "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/assets/title-art.png"
+                "-DDST=$<TARGET_FILE_DIR:Turok2Recompiled>/assets/title-art.png"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_if_exists.cmake"
+        COMMAND ${CMAKE_COMMAND}
+                "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/assets/menu-art.rgba"
+                "-DDST=$<TARGET_FILE_DIR:Turok2Recompiled>/assets/menu-art.rgba"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_if_exists.cmake"
+        COMMAND ${CMAKE_COMMAND}
+                "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/assets/menu-sub-art.rgba"
+                "-DDST=$<TARGET_FILE_DIR:Turok2Recompiled>/assets/menu-sub-art.rgba"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_if_exists.cmake"
         COMMAND ${CMAKE_COMMAND} -E make_directory
                 "${CMAKE_CURRENT_BINARY_DIR}/runtime-data/mods"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
